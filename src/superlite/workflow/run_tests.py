@@ -131,6 +131,7 @@ from superlite.core import ship_tool  # noqa: E402
 from superlite.testing import failure_sites  # noqa: E402
 from superlite.testing import gui_session  # noqa: E402
 from superlite.workflow import ledger as ct  # noqa: E402
+from superlite.orchestrator import ledger as summary_ledger  # noqa: E402
 from superlite.core import state  # noqa: E402
 from superlite.testing import runner_core  # noqa: E402
 from superlite.core.jsonfile import read_json  # noqa: E402
@@ -158,6 +159,9 @@ class Half(TypedDict):  # one deferred half of a task cmd= plus leftover run: wh
     cause: str
 DEFAULT_SUMMARY = ".superlite/test-summary.json"
 FULL_COPY = "test-summary-full.json"  # the newest foreground full result, beside the summary (#593)
+FULL_ERROR_COPY = "test-summary-full-error.json"  # the newest foreground non-killed full error, beside the summary (#2013)
+SUMMARY_LOCK = "test-summary.lock"  # per-run-dir lock serializing pointer and shared summary mutations (#2013)
+CURRENT_RUN_ID: str | None = None  # unique id of this run; write_summary stamps it across copies (#2013)
 POLL_SECONDS = 0.5
 DEFAULT_WAIT = 540.0
 DEFAULT_LIMIT = 3600.0  # wall-clock seconds for one test run; 0 = none
@@ -556,6 +560,14 @@ def run_stem(mine: str | Path) -> str | None:  # the stem before the run id in a
     return str(m.group(1)) if m else None
 
 
+def _run_id_from_path(mine: str | Path) -> str | None:  # the run id suffix of a per-run summary path, else None
+    p = Path(mine)
+    stem = run_stem(p.name)
+    if stem is None:
+        return None
+    return p.stem[len(stem) + 1:] or None
+
+
 def run_summary_path(summary: str | Path, run_id: str) -> Path:
     p = Path(summary)
     return p.with_name(f"{p.stem}-{run_id}{p.suffix}")
@@ -758,6 +770,82 @@ def narrowed(a: argparse.Namespace) -> bool:  # a run limited by paths, a marker
     return bool(a.fast or a.affected or a.marker or passthrough_selects(a))
 
 
+def summary_lock(summary: str | Path) -> contextlib.AbstractContextManager[None]:
+    """Exclusive per-run-directory lock serializing pointer and shared summary writes."""
+    p = Path(summary)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return jsonfile.locked(p.parent / SUMMARY_LOCK, best_effort=True)
+
+
+def new_run_id() -> str:
+    """Monotonically ordered unique run id for a foreground or background test run."""
+    return f"{time.time_ns():020d}-{os.getpid()}-{os.urandom(3).hex()}"
+
+
+def _existing_outranks(existing: dict[str, Any] | None, incoming: dict[str, Any]) -> bool:
+    """True when an existing summary at a shared destination strictly outranks incoming under the shared pre-publication key."""
+    if not isinstance(existing, dict):
+        return False
+    ek = summary_ledger.summary_prepub_key(existing)
+    ik = summary_ledger.summary_prepub_key(incoming)
+    if ek[0] == 0 and ik[0] == 0:
+        return False  # two untimed runs: let the newer write proceed
+    return ek > ik
+
+
+def _preserve_primary_legacy_full(p: Path, incoming_mode: str) -> None:
+    """Under summary_lock, before a non-full writer replaces test-summary.json, preserve any primary-only applicable full verdict into its retained file with mtime intact (#2013)."""
+    if incoming_mode == "full" or run_stem(p.name) is not None or p.stem.endswith(("-full", "-full-error")):
+        return
+    if not p.is_file():
+        return
+    cur = read_summary(p)
+    if not isinstance(cur, dict) or not summary_ledger.applicable_full(cur):
+        return
+    dest = p.with_name(f"{p.stem}-full-error{p.suffix}" if cur.get("error") else f"{p.stem}-full{p.suffix}")
+    existing_dest = read_summary(dest) if dest.is_file() else None
+    if isinstance(existing_dest, dict) and summary_ledger.summary_identity(existing_dest) == summary_ledger.summary_identity(cur):
+        return
+    if _existing_outranks(existing_dest, cur):
+        return
+    try:
+        st = p.stat()
+        raw = p.read_text(encoding="utf-8")
+    except OSError:
+        return
+    atomic_write(dest, raw)
+    try:
+        os.utime(dest, (st.st_atime, st.st_mtime))
+    except OSError:
+        pass
+
+
+def clear_stale_pointer(summary: str | Path, started: float | None, run_id: str | None, *, mode: str = "full") -> None:
+    """Under summary_lock, unlink test-summary.latest if the pointed run is dead without a summary or outranked/tied and not live-only (#2013)."""
+    if mode not in ("full", "recorded"):
+        return
+    with summary_lock(summary):
+        ptr = read_pointer(summary)
+        if not ptr:
+            return
+        raw_target = str(ptr.get("summary") or "")
+        target = Path(raw_target) if raw_target else None
+        target_exists = target is not None and target.is_file()
+        alive = target is not None and pid_alive(target)
+        if not target_exists and not alive:
+            pointer_path(summary).unlink(missing_ok=True)
+            return
+        target_data = read_summary(target) if target_exists and target is not None else None
+        ptr_started = (target_data.get("started") if isinstance(target_data, dict) and target_data.get("started") is not None else ptr.get("started"))
+        ptr_id = (target_data.get("run_id") if isinstance(target_data, dict) and target_data.get("run_id") else ptr.get("id"))
+        ptr_stub: dict[str, Any] = {"started": ptr_started, "run_id": str(ptr_id or "")}
+        inc_stub: dict[str, Any] = {"started": started, "run_id": str(run_id or "")}
+        if _existing_outranks(ptr_stub, inc_stub):
+            return
+        if target_exists or not alive:
+            pointer_path(summary).unlink(missing_ok=True)
+
+
 def start_background(a: argparse.Namespace, argv: list[str]) -> int:
     run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}-{os.urandom(3).hex()}"  # unique id
     mine = run_summary_path(a.summary, run_id).resolve()  # absolute: --wait may run from another cwd
@@ -767,9 +855,10 @@ def start_background(a: argparse.Namespace, argv: list[str]) -> int:
              *(["--", *a.passthrough] if a.passthrough else [])]  # the pass-through stays last, after the child's own flags
     ptr: dict[str, Any] = {"id": run_id, "summary": str(mine), "started": time.time(),
            "mode": "fast" if narrowed(a) else ENV_MODE if env_keys(a) else "full"}
-    atomic_write(pointer_path(a.summary), json.dumps(ptr) + "\n")
-    if a.task:  # a wait on an earlier run of this task finds its newest run (#507)
-        atomic_write(task_pointer_path(a.summary, a.task), json.dumps({**ptr, "task": a.task}) + "\n")
+    with summary_lock(a.summary):
+        atomic_write(pointer_path(a.summary), json.dumps(ptr) + "\n")
+        if a.task:  # a wait on an earlier run of this task finds its newest run (#507)
+            atomic_write(task_pointer_path(a.summary, a.task), json.dumps({**ptr, "task": a.task}) + "\n")
     cold, kind = cold_tree(a)  # read before the spawn: the child prepares the tree (#1215)
     try:  # the meta lets --wait size its default wait; written before the spawn, the child may finish at once
         env_run = ptr["mode"] == ENV_MODE  # it is forecast as the full run it is
@@ -1033,14 +1122,27 @@ def wait_background(a: argparse.Namespace) -> int:  # polls
             reason = f"background run ended without a summary (pid {dead}); log {mine.with_suffix('.log')}"
             print(f"run_tests: {reason}", file=sys.stderr)
             global ENV_RUN
-            ENV_RUN = (run_meta(mine) or {}).get("env") or []  # the dead run's --env keys: it was no suite run either (#1413)
-            write_summary(mine, "full", zero_counts(), [], 0.0, error=reason)
-            ENV_RUN = []
-            data = json.loads(mine.read_text(encoding="utf-8"))
+            dead_meta = run_meta(mine) or {}
             ptr = read_pointer(a.summary)  # the published summary the packet reads must carry the error too
             shared_run = ptr_summary(ptr)
-            if shared_run and Path(shared_run).resolve() == Path(mine).resolve():
-                atomic_write(a.summary, mine.read_text(encoding="utf-8"))
+            same_shared = bool(shared_run and Path(shared_run).resolve() == Path(mine).resolve())
+            dead_rid = (str(ptr["id"]) if same_shared and ptr and ptr.get("id") else None) or _run_id_from_path(mine) or new_run_id()
+            dead_started = _pos(dead_meta.get("started"))
+            dead_mode = str(dead_meta.get("mode") or "full")
+            ENV_RUN = dead_meta.get("env") or []  # the dead run's --env keys: it was no suite run either (#1413)
+            try:
+                write_summary(mine, dead_mode, zero_counts(), [], 0.0, error=reason, started=dead_started, run_id=dead_rid)
+            finally:
+                ENV_RUN = []
+            raw_dead = mine.read_text(encoding="utf-8")
+            data = json.loads(raw_dead)
+            if same_shared:
+                with summary_lock(a.summary):
+                    pub = Path(a.summary)
+                    existing = read_summary(pub) if pub.is_file() else None
+                    if not _existing_outranks(existing, data):
+                        _preserve_primary_legacy_full(pub, str(data.get("mode") or ""))
+                        atomic_write(pub, raw_dead)
             break
         if time.monotonic() >= deadline:
             data = finished_summary(mine)  # a last look: the run may have finished during the final poll
@@ -1090,13 +1192,24 @@ def wait_background(a: argparse.Namespace) -> int:  # polls
 
 
 def publish_summary(a: argparse.Namespace) -> None:
-    """After a background run: copy its summary to the published path unless a newer run started."""
+    """After a background run: copy its summary to the published path unless a newer run owns the pointer or already published a newer summary (#2013)."""
     if not (a.run_id and a.publish):
         return
-    ptr = read_pointer(a.publish)
-    if ptr and ptr["id"] != a.run_id:  # a newer run owns the published file
-        return
-    atomic_write(a.publish, Path(a.summary).read_text(encoding="utf-8"))
+    with summary_lock(a.publish):
+        ptr = read_pointer(a.publish)
+        if ptr and ptr["id"] != a.run_id:  # a newer run owns the published file
+            return
+        raw = Path(a.summary).read_text(encoding="utf-8")
+        mine = read_summary(Path(a.summary))
+        pub = Path(a.publish)
+        existing = read_summary(pub) if pub.is_file() else None
+        if isinstance(mine, dict) and _existing_outranks(existing, mine):
+            # Unlink pointer only when test-summary.json itself holds an outranking applicable full verdict (#2013)
+            if ptr and ptr["id"] == a.run_id and summary_ledger.applicable_full(existing):
+                pointer_path(pub).unlink(missing_ok=True)
+            return
+        _preserve_primary_legacy_full(pub, str(mine.get("mode") or "") if isinstance(mine, dict) else "")
+        atomic_write(pub, raw)
 
 
 def case_file(case: ET.Element) -> str:
@@ -1222,7 +1335,7 @@ def existing_verified(log: str | Path) -> set[tuple[object, object]]:
     return seen
 
 
-def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Failure], seconds: float, error: str | None = None, files: Mapping[str, Sequence[int]] | None = None, started: float | None = None, queued: str | None = None) -> None:  # file write; `queued`: the build gate wait line of a run that never started (#1372)
+def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Failure], seconds: float, error: str | None = None, files: Mapping[str, Sequence[int]] | None = None, started: float | None = None, queued: str | None = None, *, run_id: str | None = None, extra: Mapping[str, Any] | None = None) -> None:  # file write; `queued`: the build gate wait line of a run that never started (#1372)
     """Write the test summary `pt_review packet` reads (atomically); `started` is the run's start (epoch)."""
     mode = "record" if RECORDING else mode  # a reference re-record is no test verdict
     mode = "recorded" if REMOTE_RUN else mode  # a --remote run is a recorded run (#1602)
@@ -1264,6 +1377,10 @@ def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Fa
         data["suite_time"] = SUITE_TIME
     if started is not None:  # the packet closes only incidents logged before this run started (#101)
         data["started"] = started
+    rid = run_id if run_id is not None else (CURRENT_RUN_ID or new_run_id())
+    data["run_id"] = rid
+    if extra:
+        data.update(extra)
     if AFFECTED:  # what --affected selected for this run (#847)
         data["affected"] = AFFECTED
     if WORKTREE and not queued:  # a run that never started tested nothing (#1372)
@@ -1294,12 +1411,28 @@ def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Fa
         data["result_bundles"] = shown
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
     WRITTEN.add(p.resolve())
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")  # dumps + write
-    tmp.replace(p)  # rename
-    if mode == "full" and not error and run_stem(p.name) is None and not p.stem.endswith("-full"):  # a foreground full result keeps a copy no later run overwrites (#593)
-        atomic_write(p.with_name(f"{p.stem}-full{p.suffix}"), p.read_text(encoding="utf-8"))
+    payload = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
+    is_per_run = run_stem(p.name) is not None
+    if is_per_run:
+        atomic_write(p, payload)
+        return
+    with summary_lock(p):
+        _preserve_primary_legacy_full(p, mode)
+        existing = read_summary(p) if p.is_file() else None
+        if not _existing_outranks(existing, data):
+            atomic_write(p, payload)
+        if mode == "full" and not p.stem.endswith(("-full", "-full-error")):
+            if not error:  # a foreground full result keeps a copy no later run overwrites (#593)
+                dest = p.with_name(f"{p.stem}-full{p.suffix}")
+                existing_full = read_summary(dest) if dest.is_file() else None
+                if not _existing_outranks(existing_full, data):
+                    atomic_write(dest, payload)
+            elif not summary_ledger.killed(data):  # a foreground non-killed full error keeps a sibling copy so later fast runs cannot erase it (#2013)
+                dest_err = p.with_name(f"{p.stem}-full-error{p.suffix}")
+                existing_err = read_summary(dest_err) if dest_err.is_file() else None
+                if not _existing_outranks(existing_err, data):
+                    atomic_write(dest_err, payload)
 
 
 def add_incidents(log: str | Path, items: Iterable[tuple[Any, ...]], task: str | None = None, extra: dict[str, Any] | None = None, raw: list[dict[str, Any]] | None = None) -> None:
@@ -2053,8 +2186,11 @@ def no_result(a: argparse.Namespace, label: str, reason: str, seconds: float = 0
         print(f"run_tests: {reason}", file=sys.stderr)
     if record is not None:  # the incident exists before any --wait sees the summary (#1789)
         record_no_result(a, **record)
-    write_summary(a.summary, label, zero_counts(), [], seconds, error=reason, started=started, queued=queued)
+    use_started = started if started is not None else getattr(a, "started", None)
+    write_summary(a.summary, label, zero_counts(), [], seconds, error=reason, started=use_started, queued=queued)
     publish_summary(a)
+    if not a.run_id and label == "full" and not ENV_RUN and not RECORDING and not summary_ledger.killed({"error": reason}):
+        clear_stale_pointer(a.summary, use_started, CURRENT_RUN_ID, mode="full")
     print(f"0 0 0 {seconds:.1f}")
     return code
 
@@ -2150,6 +2286,15 @@ def main(argv: Sequence[str] | None = None) -> int:  # a mutation tree's SUPERLI
 
 
 def run_main(argv: Sequence[str] | None = None) -> int:
+    global CURRENT_RUN_ID
+    prev_run_id = CURRENT_RUN_ID
+    try:
+        return _run_main(argv)
+    finally:
+        CURRENT_RUN_ID = prev_run_id
+
+
+def _run_main(argv: Sequence[str] | None = None) -> int:
     ap =argparse.ArgumentParser(description=__doc__.split("\n")[0])
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--fast", nargs="*", metavar="PATH",
@@ -2211,8 +2356,10 @@ def run_main(argv: Sequence[str] | None = None) -> int:
         if other:
             print(f"run_tests: --base-skips runs alone; it cannot be combined with {other[0]}", file=sys.stderr)
             return 2
-    global WORKTREE
+    global WORKTREE, CURRENT_RUN_ID
     WORKTREE = False  # before any validation writes a summary: an earlier in-process run's worktree flag never leaks into it (#1372)
+    a.started = time.time()  # before any early usage_error or runner reads code: the summary's `started` (#101, #2013)
+    CURRENT_RUN_ID = a.run_id or new_run_id()
     for flag, given in (("--base", a.base), ("--files", a.files)):
         if given and not a.affected:
             return usage_error(a, "fast", f"{flag} needs --affected")
@@ -2248,7 +2395,6 @@ def run_main(argv: Sequence[str] | None = None) -> int:
     CURRENT_TASK = a.task or None
     a.limit = a.limit if a.limit > 0 else None  # <= 0 means no limit
     a.lock_wait = a.lock_wait if a.lock_wait > 0 else None
-    a.started = time.time()  # before the runner reads any code: the summary's `started` (#101)
     cwd = Path.cwd().resolve()
     a.cwd = cwd  # for the missing-path message, before to_root moves us
     root = project_root(cwd) if not a.wait_path else None  # --wait PATH is absolute; a bare --wait finds the shared pointer from the checkout root
@@ -2375,7 +2521,8 @@ def run_main(argv: Sequence[str] | None = None) -> int:
             if Path(a.summary).resolve() not in WRITTEN:  # a result already written stays
                 WORKTREE = bool(getattr(a, "worktree_run", False))  # a stop or crash after the command started: the run root was tested (#1372)
                 write_summary(a.summary, "fast" if narrowed(a) else "full", zero_counts(), [], 0.0,
-                              error=full_reason or (f"run_tests stopped by {e}; its test processes were killed" if isinstance(e, Stopped) else f"run_tests crashed: {e!r}"[:200]))
+                              error=full_reason or (f"run_tests stopped by {e}; its test processes were killed" if isinstance(e, Stopped) else f"run_tests crashed: {e!r}"[:200]),
+                              started=getattr(a, "started", None))
                 publish_summary(a)
                 print("0 0 0 0.0")
         except OSError:
@@ -2839,12 +2986,10 @@ def record_run(a: argparse.Namespace) -> int:  # a full result the agent ran out
         print(f"run_tests: --scope must be one word other than full or fast (a recorded run never counts as the full run): {scope}", file=sys.stderr)
         return 2
     ct.append_ledger(a.ledger, f"- tests {scope} passed={a.passed} failed={a.failed} skipped={a.skipped} seconds={round(a.seconds, 1):g} recorded")  # before the summary (#1789)
-    write_summary(a.summary, "recorded", {"passed": a.passed, "failed": a.failed, "skipped": a.skipped, "skipped_tests": []}, [], a.seconds, started=a.started)
-    data = json.loads(Path(a.summary).read_text(encoding="utf-8"))
-    data["scope"] = scope
-    data["recorded"] = a.command[:200]
-    atomic_write(a.summary, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
-    pointer_path(a.summary).unlink(missing_ok=True)  # an older background run must not shadow the recorded result
+    rec_rid = CURRENT_RUN_ID or new_run_id()
+    write_summary(a.summary, "recorded", {"passed": a.passed, "failed": a.failed, "skipped": a.skipped, "skipped_tests": []}, [], a.seconds,
+                  started=a.started, run_id=rec_rid, extra={"scope": scope, "recorded": a.command[:200]})
+    clear_stale_pointer(a.summary, a.started, rec_rid, mode="recorded")  # an older background run must not shadow the recorded result
     print(f"{a.passed} {a.failed} {a.skipped} {a.seconds:.1f}")
     return 0
 
@@ -2866,7 +3011,7 @@ def finish_remote(a: argparse.Namespace, counts: Counts, failures: list[Failure]
     write_summary(a.summary, "recorded", counts, failures, seconds, started=getattr(a, "started", None))
     publish_summary(a)
     if not a.run_id:  # an older background run must not shadow the recorded result
-        pointer_path(a.summary).unlink(missing_ok=True)
+        clear_stale_pointer(a.summary, getattr(a, "started", None), CURRENT_RUN_ID, mode="recorded")
     print(f"{counts['passed']} {counts['failed']} {counts['skipped']} {seconds:.1f}")
     return 1 if returncode or counts["failed"] else 0
 
@@ -4517,6 +4662,8 @@ def finish_run(a: argparse.Namespace, label: str, counts: Counts, failures: list
                      f"seconds={seconds:.1f}")  # the ledger line and the incidents are on disk before the summary a --wait returns on (#1789)
     write_summary(a.summary, label, counts, failures, seconds, files=files, started=getattr(a, "started", None))
     publish_summary(a)
+    if not a.run_id and label == "full" and not ENV_RUN and not RECORDING:
+        clear_stale_pointer(a.summary, getattr(a, "started", None), CURRENT_RUN_ID, mode="full")
     print(f"{counts['passed']} {counts['failed']} {counts['skipped']} {seconds:.1f}")
     red = counts["failed"] or not (counts["passed"] or counts["skipped"])
     if not STAMP and not RECORDING:  # a run answered from a stamp ran nothing; a record run is no verdict

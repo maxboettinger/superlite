@@ -157,7 +157,7 @@ def test_no_binding_no_marker_uses_the_launch_folder(tmp_path, monkeypatch):
     assert sh == py
 
 
-def hooked(monkeypatch, cwd, home, env_sd=None, sid=None, launch=None, launch_var="CLAUDE_PROJECT_DIR"):
+def hooked(monkeypatch, cwd, home, env_sd=None, sid=None, launch=None, launch_var="CLAUDE_PROJECT_DIR", hook=HOOK_STATE):
     """(SL_SD, SL_ENV, the hook's stderr, state.resolve()) for one cwd and environment; the hook runs without a PATH.
     `launch` is the session's launch folder, the cwd when None, set in `launch_var` (CLAUDE_PROJECT_DIR or
     SUPERLITE_PROJECT_DIR); launch_var=None leaves both unset."""
@@ -175,7 +175,7 @@ def hooked(monkeypatch, cwd, home, env_sd=None, sid=None, launch=None, launch_va
     if env_sd is not None:
         monkeypatch.setenv("SUPERLITE_STATE_DIR", str(env_sd))
     py = state._abs(state.resolve(strict=False))
-    r = subprocess.run([BASH_STATE, "-c", ENV_SNIPPET, "_", json.dumps({"session_id": SID, "cwd": str(cwd)}), str(HOOK_STATE)],
+    r = subprocess.run([BASH_STATE, "-c", ENV_SNIPPET, "_", json.dumps({"session_id": SID, "cwd": str(cwd)}), str(hook)],
                        capture_output=True, text=True, env=dict(os.environ, PATH=""), cwd=cwd, timeout=60)
     assert r.returncode == 0, r.stderr
     sd, env = r.stdout.split("|")
@@ -2247,14 +2247,14 @@ def test_nothing_rejected_keeps_launch(tmp_path, monkeypatch):
 
 
 def test_rejected_cwd_in_plugin_skills_keeps_launch(tmp_path, monkeypatch):
-    cwd = HOOK_STATE.parents[1] / "skills" / "subagent-driven-development"
+    hook, skills = _copied(tmp_path)
+    cwd = skills / "x"
+    monkeypatch.setattr(state, "PLUGIN_SKILLS", skills)
     launch = fp.checkout(tmp_path / "launch")
-    sd = fp.run_of(launch)
-    sh, env, _, py = hooked(monkeypatch, cwd, tmp_path / "home", env_sd=sd, launch=launch)
+    inherited = fp.run_of(fp.checkout(tmp_path / "inherited"))
+    sh, env, _, py = hooked(monkeypatch, cwd, tmp_path / "home", env_sd=inherited, launch=launch, hook=hook)
     assert env == ""
-    assert sh == str(py)
-    if state.worktree_run() is None:  # a plugin checkout that is a linked worktree with its own run resolves to that run
-        assert sh == str(launch / ".superlite")
+    assert sh == str(launch / ".superlite") == str(py)
 
 
 def test_rejected_cwd_owned_by_live_session_returns_1(tmp_path, monkeypatch):

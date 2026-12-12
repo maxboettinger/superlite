@@ -63,7 +63,7 @@ from superlite.core import proc as pyrun  # noqa: E402
 from superlite.gitops import autocommit  # noqa: E402
 from superlite.testing import pyroots  # noqa: E402
 from superlite.core import state  # noqa: E402
-from superlite.orchestrator.ledger import _failure_test, _full_ran, _has_result, _imported_names, _listed, _num, _pointer, _rel, _started_before, BASE_SKIPS_FILE, changed_after, IMPORT_ROOTS, is_ruling, ledger_rulings, load_summary, module_name, newest_summary_path, norm_path, norm_summary, on_disk, open_entries, outdated_failure, outdated_incidents, read_incidents, RESOLVED, ruled, run_summaries, split_gone, stale_in_run, stale_test_failure, test_inputs  # noqa: E402,F401 | moved there (W3-A); flat callers keep these names
+from superlite.orchestrator.ledger import _failure_test, _full_ran, _has_result, _imported_names, _listed, _num, _pointer, _rel, _started_before, applicable_full, BASE_SKIPS_FILE, changed_after, IMPORT_ROOTS, is_ruling, killed, ledger_rulings, load_summary, module_name, newest_summary_path, norm_path, norm_summary, on_disk, open_entries, outdated_failure, outdated_incidents, read_incidents, RESOLVED, ruled, run_summaries, run_summary_entries, split_gone, stale_in_run, stale_test_failure, summary_identity, summary_rank, test_inputs  # noqa: E402,F401 | moved there (W3-A); flat callers keep these names
 from superlite.workflow.packet_plan import _collect_fields, CATEGORIES, EDGE_RE, expand_braces, focus_packages, LABEL_RE, parse_plan, Plan, split_top, Task, TASK_RE, ToolError  # noqa: E402,F401 | moved there (W3-A); flat callers keep these names
 
 CHARS_PER_TOKEN = 1.9  # 20k tokens ~ 38k chars (plan section 5)
@@ -2270,10 +2270,7 @@ def cmd_adapter(a: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- packet command
 
 
-def killed(summary: dict[str, Any]) -> bool:
-    """A run that was stopped or killed (its `error` says so): no result."""
-    err = str(summary.get("error") or "")
-    return bool(err) and ("stopped by" in err or "were killed" in err or "SIGTERM" in err)
+# `killed` is imported from superlite.orchestrator.ledger above.
 
 
 def excerpt(root: Path, file: str, line: int, ctx: int = 12) -> str:
@@ -3054,13 +3051,33 @@ def _started(d: dict[str, Any]) -> float | None:
 
 
 def _run_key(r: dict[str, Any]) -> tuple[Any, ...]:
-    return (r.get("started"), r.get("mode"), r.get("passed"), r.get("failed"), r.get("skipped"), r.get("task"))
+    return summary_identity(r)
+
+
+def _is_strictly_newer(cand: dict[str, Any], ref: dict[str, Any], *,
+                       cand_meta: tuple[float, str] | None, ref_meta: tuple[float, str] | None,
+                       cand_pos: int | None, ref_pos: int | None) -> bool:
+    """True when a distinct non-full or killed run is strictly newer than the selected full verdict:
+    both timed -> (started, run_id) > (ref.started, ref.run_id);
+    either untimed -> direct representative (mtime, filename) comparison when available, else list position ahead of ref."""
+    if _run_key(cand) == _run_key(ref):
+        return False
+    sc, sr = _started(cand), _started(ref)
+    if sc is not None and sr is not None:
+        rc = str(cand.get("run_id") or "") if isinstance(cand.get("run_id"), str) else ""
+        rr = str(ref.get("run_id") or "") if isinstance(ref.get("run_id"), str) else ""
+        return (sc, rc) > (sr, rr)
+    if cand_meta is not None and ref_meta is not None:
+        return cand_meta > ref_meta
+    if cand_pos is not None and ref_pos is not None:
+        return cand_pos < ref_pos
+    return False
 
 
 def full_and_newer(runs: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """The newest full run with a result (a recorded run is none, #593) and the distinct runs newer than it: timed ones started
     after it, newest first, then untimed ones (or any run when the full run is untimed) listed before it, in list order."""
-    fulls = [r for r in runs if isinstance(r, dict) and r.get("mode") == "full" and not r.get("recorded") and _has_result(r)]
+    fulls = [r for r in runs if isinstance(r, dict) and r.get("mode") == "full" and not r.get("recorded") and not r.get("env") and _has_result(r)]
     if not fulls:
         return None, []
     full = max(fulls, key=lambda r: s if (s := _started(r)) is not None else float("-inf"))  # first of equals
@@ -3087,6 +3104,65 @@ def full_and_newer(runs: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, l
     return full, newer
 
 
+def _select_full_verdict(
+    runs: list[dict[str, Any]],
+    meta_by_id: dict[tuple[Any, ...], tuple[float, str]],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Select `(latest_full, earlier_fulls, newer_non_fulls)` from deduplicated runs using the shared verdict rank."""
+    dedup: list[dict[str, Any]] = []
+    pos_by_id: dict[tuple[Any, ...], int] = {}
+    for r in runs:
+        if not isinstance(r, dict):
+            continue
+        k = _run_key(r)
+        if k not in pos_by_id:
+            pos_by_id[k] = len(dedup)
+            dedup.append(r)
+    fulls = [r for r in dedup if applicable_full(r)]
+    if not fulls:
+        return None, [], []
+
+    def full_key(r: dict[str, Any]) -> tuple[int, float, str, float, int, str, int]:
+        k = _run_key(r)
+        mt, nm = meta_by_id.get(k, (0.0, ""))
+        return (*summary_rank(r, mt, nm), -pos_by_id[k])
+
+    fulls.sort(key=full_key, reverse=True)
+    latest = fulls[0]
+    earlier = fulls[1:]
+    latest_k = _run_key(latest)
+    latest_meta = meta_by_id.get(latest_k)
+    latest_pos = pos_by_id[latest_k]
+    timed_newer: list[dict[str, Any]] = []
+    untimed_newer: list[dict[str, Any]] = []
+    for r in dedup:
+        if applicable_full(r):
+            continue
+        rk = _run_key(r)
+        if _is_strictly_newer(r, latest, cand_meta=meta_by_id.get(rk), ref_meta=latest_meta,
+                              cand_pos=pos_by_id[rk], ref_pos=latest_pos):
+            if _started(r) is not None:
+                timed_newer.append(r)
+            else:
+                untimed_newer.append(r)
+    timed_newer.sort(key=lambda r: (
+        _started(r) or 0.0,
+        str(r.get("run_id") or "") if isinstance(r.get("run_id"), str) else "",
+        meta_by_id.get(_run_key(r), (0.0, ""))[0],
+        meta_by_id.get(_run_key(r), (0.0, ""))[1],
+    ), reverse=True)
+    untimed_newer.sort(key=lambda r: (meta_by_id.get(_run_key(r), (0.0, "")), -pos_by_id[_run_key(r)]), reverse=True)
+    return latest, earlier, timed_newer + untimed_newer
+
+
+def _superseded_rows(earlier: list[dict[str, Any]]) -> list[str]:
+    if not earlier:
+        return []
+    if len(earlier) == 1:
+        return [f"- superseded earlier full run: {_run_counts(earlier[0])}"]
+    return [f"- {len(earlier)} superseded earlier full runs, newest: {_run_counts(earlier[0])}"]
+
+
 def _run_label(r: dict[str, Any]) -> str:
     if r.get("mode") == "recorded":
         return f"recorded {r.get('scope') or 'external'}"
@@ -3099,15 +3175,58 @@ def _run_counts(r: dict[str, Any]) -> str:
 
 
 def read_test_summary(path: Path, root: Path | None = None, changed: set[str] | None = None,
-                      runs: list[dict[str, Any]] | None = None, ledger: Path | None = None, base_skips: set[str] | None = None) -> tuple[str, int]:
-    full, newer = full_and_newer(runs or [])  # the full run is the result, whatever ran later (#593)
-    if full is None and not path.is_file():
-        return "- no test summary recorded (`run_tests.py --full` runs alongside this review)", 0
+                      runs: list[dict[str, Any]] | None = None, ledger: Path | None = None, base_skips: set[str] | None = None,
+                      *, run_meta: dict[tuple[Any, ...], tuple[float, str]] | None = None) -> tuple[str, int]:
     d = load_summary(path) if path.is_file() else None
     if d is not None and root is not None:
         d = norm_summary(d, root)
-    if full is not None and not (d is not None and d.get("error")):
-        return _full_run_text(full, newer, root, changed, ledger, base_skips)
+    meta_by_id: dict[tuple[Any, ...], tuple[float, str]] = dict(run_meta or {})
+    d_meta: tuple[float, str] | None = None
+    if d is not None:
+        try:
+            d_meta = (path.stat().st_mtime, path.name)
+        except OSError:
+            d_meta = None
+        if d_meta is not None:
+            meta_by_id.setdefault(_run_key(d), d_meta)
+    pool = list(runs or [])
+    latest_full, earlier_fulls, newer = _select_full_verdict(pool, meta_by_id)
+    if latest_full is None and not path.is_file():
+        return "- no test summary recorded (`run_tests.py --full` runs alongside this review)", 0
+    if latest_full is not None:
+        if _has_result(latest_full):
+            # Preserved #592 contract: a strictly newer non-full error or killed run at the primary path renders its header above latest_full
+            if d is not None and d.get("error") and not applicable_full(d):
+                dk = _run_key(d)
+                lk = _run_key(latest_full)
+                d_pos = next((i for i, r in enumerate(pool) if isinstance(r, dict) and _run_key(r) == dk), None)
+                l_pos = next((i for i, r in enumerate(pool) if isinstance(r, dict) and _run_key(r) == lk), None)
+                c_meta = d_meta if (d_meta is not None and lk in meta_by_id) else meta_by_id.get(dk)
+                r_meta = meta_by_id.get(lk)
+                if _is_strictly_newer(d, latest_full, cand_meta=c_meta, ref_meta=r_meta, cand_pos=d_pos, ref_pos=l_pos):
+                    err = clip_text(str(d["error"]), 200)
+                    if killed(d):
+                        rows, nfail = [f"- killed run, no result: {err}"], 0
+                    else:
+                        rows, nfail = [f"- run without a result: {err}", f"- FAILING: {err}"], 1
+                    rows += warning_rows(d.get("warning"))
+                    more, n2 = _summary_rows(norm_summary(latest_full, root) if root is not None else latest_full, root, changed, base_skips)
+                    rows += ["- newest run with a result:"] + more
+                    nfail += n2
+                    rows += _newer_and_after(latest_full, [r for r in newer if _run_key(r) != dk], ledger)
+                    rows += _superseded_rows(earlier_fulls)
+                    return "\n".join(rows), nfail
+            rows, nfail = _summary_rows(norm_summary(latest_full, root) if root is not None else latest_full, root, changed, base_skips)
+            rows += _newer_and_after(latest_full, newer, ledger)
+            rows += _superseded_rows(earlier_fulls)
+            return "\n".join(rows), nfail
+        # Latest applicable full verdict is a non-killed full error (D.3): sole current FAILING verdict (nfail = 1)
+        err = clip_text(str(latest_full["error"]), 200)
+        rows = [f"- run without a result: {err}", f"- FAILING: {err}"]
+        rows += warning_rows(latest_full.get("warning"))
+        rows += _newer_and_after(latest_full, newer, ledger)
+        rows += _superseded_rows(earlier_fulls)
+        return "\n".join(rows), 1
     if d is None:
         return "- test summary unreadable", 0
     if not d.get("error"):  # a summary without `error` reads as before
@@ -3119,13 +3238,11 @@ def read_test_summary(path: Path, root: Path | None = None, changed: set[str] | 
     else:
         rows, nfail = [f"- run without a result: {err}", f"- FAILING: {err}"], 1
     rows += warning_rows(d.get("warning"))  # the behind-main hint rides on the errored run too
-    best = full if full is not None else next((r for r in (runs or []) if isinstance(r, dict) and _has_result(r)), None)
+    best = next((r for r in pool if isinstance(r, dict) and _has_result(r)), None)
     if best is not None:
-        more, n2 = _summary_rows(norm_summary(best, root) if root is not None and best is full else best, root, changed, base_skips)
+        more, n2 = _summary_rows(best, root, changed, base_skips)
         rows += ["- newest run with a result:"] + more
         nfail += n2
-        if full is not None:
-            rows += _newer_and_after(full, [r for r in newer if _run_key(r) != _run_key(d)], ledger)
     return "\n".join(rows), nfail
 
 
@@ -3461,13 +3578,15 @@ def cmd_packet(a: argparse.Namespace) -> int:
     fresh = untracked_files(root, inputs) if inline else []
     extra, n_more = fresh[:MAX_UNTRACKED], max(0, len(fresh) - MAX_UNTRACKED)  # two git spawns per file shown
 
-    wait_for_full(tests, a.wait_timeout)
-    tests = newest_summary_path(tests)
+    raw_tests = Path(a.tests) if a.tests else sl / "test-summary.json"
+    wait_for_full(raw_tests, a.wait_timeout)
+    tests = newest_summary_path(raw_tests)
     summary = load_summary(tests)
     entries = read_incidents(log, root)
     every_entry = entries  # the seen-failing read uses the whole log, before any filter (#1621)
-    runs = run_summaries(Path(a.tests) if a.tests else sl / "test-summary.json") or ([summary] if summary else [])
-    runs = [norm_summary(r, root) for r in runs]
+    run_entries = run_summary_entries(raw_tests)
+    run_meta = {summary_identity(norm_summary(r, root)): (mt, nm) for r, mt, nm in run_entries}
+    runs = [norm_summary(r, root) for r, _mt, _nm in run_entries] or ([norm_summary(summary, root)] if summary else [])
     base_ok = False
     if a.base:
         try:
@@ -3498,8 +3617,8 @@ def cmd_packet(a: argparse.Namespace) -> int:
                           f"- {m.msg}", m.file, m.line, "pt_review contract check (tool)", True))
     items.sort(key=lambda i: i.rank)
     counts = {s: sum(1 for i in items if i.section == s) for s in ("incidents", "probes", "uncovered", "contract", "claimed")}
-    skips_at_base = base_skipped(Path(a.tests) if a.tests else sl / "test-summary.json", a.base)
-    tests_text, nfail = read_test_summary(tests, root, changed, runs, Path(a.ledger) if getattr(a, "ledger", None) else sl / "progress.md", skips_at_base)
+    skips_at_base = base_skipped(raw_tests, a.base)
+    tests_text, nfail = read_test_summary(raw_tests, root, changed, runs, Path(a.ledger) if getattr(a, "ledger", None) else sl / "progress.md", skips_at_base, run_meta=run_meta)
     log_text = test_log_text(Path(a.tests)) if a.tests else None
     if log_text is not None:  # a log file is shown, never read as a summary (#1621)
         tests_text, nfail = log_text, 0

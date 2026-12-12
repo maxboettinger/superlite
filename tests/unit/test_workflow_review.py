@@ -6498,7 +6498,7 @@ def test_packet_section4_lists_tasks_committed_after_the_full_run(tmp_path):
     assert "- committed after this full run: T1 (it does not cover them; rerun run_tests --full)" in sec
 
 def test_error_is_cut_at_120_and_a_recorded_summary_without_scope_says_external(tmp_path):
-    long = s("full", 500.0, 0, 1, 0, error="e" * 300)
+    long = s("fast", 500.0, 0, 1, 0, error="e" * 300)
     text, _ = pt_review.read_test_summary(write_packet_full_run_593(tmp_path / "test-summary.json", FULL), runs=[long, FULL])
     assert text.splitlines()[-1].endswith("error: " + "e" * 120 + "[… 180 chars cut …]")
     rec = {k: v for k, v in REC_packet_full_run_593.items() if k != "scope"}
@@ -6513,8 +6513,10 @@ def test_a_missing_run_summary_with_a_full_copy_still_reports_the_full_run(tmp_p
     assert pt_review.read_test_summary(tmp_path / "missing.json", runs=[])[0].startswith("- no test summary recorded")
 
 def test_newer_runs_are_distinct_by_key_not_by_whole_dict(tmp_path):
-    a, b = {**FAST, "files": {"x": 1}}, {**FAST, "files": {"y": 2}}
+    a, b = {**FAST, "output": "a.log"}, {**FAST, "output": "b.log"}
     assert pt_review.full_and_newer([a, b, FULL]) == (FULL, [a])
+    c1, c2 = {**FAST, "files": {"x": [1, 0]}}, {**FAST, "files": {"y": [1, 0]}}
+    assert pt_review.full_and_newer([c1, c2, FULL]) == (FULL, [c1, c2])
 
 def test_an_untimed_run_listed_before_the_full_run_is_newer():
     untimed = {k: v for k, v in s("fast", passed=2).items() if k != "started"}
@@ -6537,6 +6539,136 @@ def test_an_incident_context_of_180_characters_shows_whole(tmp_path):
     ctx = "c" * 180
     items = pt_review.incident_items([{"file": "a.py", "line": 1, "kind": "exception", "resolution": "open", "context": ctx}])
     assert f"- [exception/open] {ctx}" in items[0].body
+
+
+# ---- #2013: packet full verdict selection, superseded labels, completion orders, and isolation ----
+def _packet_sec4(root: Path, *extra: str) -> str:
+    (root / "plan.md").write_text("# p\n\n### T1 thing · Complexity 1\n**Owns:** src/a.py\n\n## Review Focus\n- none\n", encoding="utf-8")
+    out = root / "packet.md"
+    r = subprocess.run([sys.executable, str(ENTRY), "pt_review", "packet", "--plan", str(root / "plan.md"),
+                        "--root", str(root), "--out", str(out), "--wait-timeout", "1", *extra],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return out.read_text(encoding="utf-8").split("## 4. Test summary\n", 1)[1].split("\n## 5.", 1)[0]
+
+
+def test_2013_bg_full_error_then_fg_full_pass_shows_pass_and_superseded(tmp_path):
+    sl = tmp_path / ".superlite"
+    sl.mkdir()
+    bg = sl / "test-summary-20261212T100000-1-abcdef.json"
+    bg_log = bg.with_suffix(".log")
+    bg_log.write_text("diagnostic log\n", encoding="utf-8")
+    write_packet_full_run_593(bg, s("full", 100.0, 0, 1, 0, error="no tests ran", failures=["no tests ran"]))
+    write_packet_full_run_593(sl / "test-summary.latest", {"id": "20261212T100000-1-abcdef", "summary": str(bg), "started": 100.0, "mode": "full"})
+    fg = s("full", 200.0, 22, 0, 0)
+    write_packet_full_run_593(sl / "test-summary.json", fg)
+    write_packet_full_run_593(sl / "test-summary-full.json", fg)
+    sec = _packet_sec4(tmp_path)
+    assert "- passed 22 · failed 0 · skipped 0" in sec
+    assert "- FAILING:" not in sec
+    assert "- superseded earlier full run: 0 passed, 1 failed, 0 skipped; error: no tests ran" in sec
+    assert bg.is_file() and bg_log.is_file()
+
+
+def test_2013_fg_pass_then_newer_bg_full_error_and_later_fast_pass(tmp_path):
+    sl = tmp_path / ".superlite"
+    sl.mkdir()
+    fg_pass = s("full", 100.0, 22, 0, 0)
+    write_packet_full_run_593(sl / "test-summary-full.json", fg_pass)
+    bg_err = sl / "test-summary-20261212T100500-1-fedcba.json"
+    write_packet_full_run_593(bg_err, s("full", 200.0, 0, 1, 0, error="no tests ran", failures=["no tests ran"]))
+    write_packet_full_run_593(sl / "test-summary.json", s("fast", 300.0, 5, 0, 0))
+    sec = _packet_sec4(tmp_path)
+    assert "- FAILING: no tests ran" in sec
+    assert "- newer fast run (not the full run's result): 5 passed, 0 failed, 0 skipped" in sec
+    assert "- superseded earlier full run: 22 passed, 0 failed, 0 skipped" in sec
+    # Full error + newer fast error keeps full error as sole FAILING and nfail=1 (D.3 footnote)
+    write_packet_full_run_593(sl / "test-summary.json", s("fast", 350.0, 0, 1, 0, error="fast boom"))
+    runs = pt_review.run_summaries(sl / "test-summary.json")
+    text, nfail = pt_review.read_test_summary(sl / "test-summary.json", runs=runs)
+    assert nfail == 1 and "- FAILING: no tests ran" in text and "- FAILING: fast boom" not in text
+    assert "error: fast boom" in text
+
+
+def test_2013_full_test_failures_plus_newer_fast_error_and_pass(tmp_path):
+    sl = tmp_path / ".superlite"
+    sl.mkdir()
+    fg_fail = s("full", 200.0, 10, 2, 0, failures=["tests/a.py::test_1: bad", "tests/a.py::test_2: bad"])
+    write_packet_full_run_593(sl / "test-summary-full.json", fg_fail)
+    write_packet_full_run_593(sl / "test-summary.json", s("fast", 250.0, 1, 0, 0))
+    text, nfail = pt_review.read_test_summary(sl / "test-summary.json", runs=pt_review.run_summaries(sl / "test-summary.json"))
+    assert nfail == 2 and "- newer fast run (not the full run's result): 1 passed, 0 failed, 0 skipped" in text
+    # Newer fast error at primary path triggers D.2 header with nfail = full nfail + 1
+    write_packet_full_run_593(sl / "test-summary.json", s("fast", 300.0, 0, 1, 0, error="no test command found"))
+    text2, nfail2 = pt_review.read_test_summary(sl / "test-summary.json", runs=pt_review.run_summaries(sl / "test-summary.json"))
+    assert nfail2 == 3 and "- FAILING: no test command found" in text2 and "- newest run with a result:" in text2
+
+
+def test_2013_mixed_timed_and_untimed_direct_mtime_comparison(tmp_path):
+    sl = tmp_path / ".superlite"
+    sl.mkdir()
+    # Older-started full has newest mtime (30), untimed primary fast error has mtime 20, latest full pass has mtime 10
+    old_full = sl / "test-summary-20261212T100000-1-aaaaaa.json"
+    write_packet_full_run_593(old_full, s("full", 100.0, 1, 0, 0))
+    latest_pass = sl / "test-summary-full.json"
+    write_packet_full_run_593(latest_pass, s("full", 200.0, 22, 0, 0))
+    fast_err = sl / "test-summary.json"
+    write_packet_full_run_593(fast_err, {"mode": "fast", "passed": 0, "failed": 1, "skipped": 0, "error": "fast untimed err", "failures": ["fast untimed err"]})
+    os.utime(latest_pass, (1010, 1010))
+    os.utime(fast_err, (1020, 1020))
+    os.utime(old_full, (1030, 1030))
+    sec = _packet_sec4(tmp_path)
+    assert "- FAILING: fast untimed err" in sec and "- passed 22 · failed 0 · skipped 0" in sec
+    # When untimed fast error has older mtime (5 < 10), it does not trigger D.2 header
+    os.utime(fast_err, (1005, 1005))
+    sec2 = _packet_sec4(tmp_path)
+    assert "- FAILING: fast untimed err" not in sec2 and "- passed 22 · failed 0 · skipped 0" in sec2
+
+
+def test_2013_legacy_exact_tie_prefers_failure_and_legacy_fast_coverage_kept(tmp_path):
+    sl = tmp_path / ".superlite"
+    sl.mkdir()
+    # Equal started & equal mtime legacy error in test-summary-full-error.json vs legacy pass in test-summary-full.json
+    p_pass = sl / "test-summary-full.json"
+    p_err = sl / "test-summary-full-error.json"
+    write_packet_full_run_593(p_pass, s("full", 100, 22, 0, 0))  # integer-stamped legacy summary
+    write_packet_full_run_593(p_err, s("full", 100, 0, 1, 0, error="no tests ran", failures=["no tests ran"]))
+    os.utime(p_pass, (2000, 2000))
+    os.utime(p_err, (2000, 2000))
+    write_packet_full_run_593(sl / "test-summary.json", s("fast", 300.0, 1, 0, 0))
+    sec = _packet_sec4(tmp_path)
+    assert "- FAILING: no tests ran" in sec and "- superseded earlier full run: 22 passed, 0 failed, 0 skipped" in sec
+    # Two legacy fast runs with equal started and counts but different file coverage stay distinct for stale_in_run
+    sl2 = tmp_path / "cov"
+    sl2.mkdir()
+    f1 = sl2 / "test-summary-a.json"
+    f2 = sl2 / "test-summary-b.json"
+    write_packet_full_run_593(f1, {"mode": "fast", "started": 100, "passed": 1, "failed": 0, "skipped": 0, "files": {"tests/test_a.py": [1, 0]}, "failures": []})
+    write_packet_full_run_593(f2, {"mode": "fast", "started": 100, "passed": 1, "failed": 0, "skipped": 0, "files": {"tests/test_b.py": [1, 0]}, "failures": []})
+    runs = pt_review.run_summaries(sl2 / "test-summary.json")
+    assert len(runs) == 2
+    assert pt_review.stale_in_run({"kind": "test-failure", "file": "tests/test_a.py", "context": "test_1 failed", "epoch": 50}, runs)
+    assert pt_review.stale_in_run({"kind": "test-failure", "file": "tests/test_b.py", "context": "test_2 failed", "epoch": 50}, runs)
+
+
+def test_2013_exclusions_and_run_directory_isolation(tmp_path):
+    (tmp_path / "tests").mkdir()
+    tx = tmp_path / "tests" / "x.py"
+    tx.write_text("def test_z():\n    assert False\n", encoding="utf-8")
+    os.utime(tx, (50, 50))
+    run_a, run_b = tmp_path / "run_a", tmp_path / "run_b"
+    run_a.mkdir()
+    run_b.mkdir()
+    write_packet_full_run_593(run_a / "test-summary-full.json", s("full", 500.0, 99, 0, 0))
+    # Out-of-directory pointer target in run_b pointing at run_a must be ignored
+    write_packet_full_run_593(run_b / "test-summary.latest", {"id": "ext", "summary": str(run_a / "test-summary-full.json"), "started": 500.0, "mode": "full"})
+    write_packet_full_run_593(run_b / "test-summary.json", s("full", 100.0, 4, 1, 0, failures=["tests/x.py::test_z: fail"]))
+    # --env and killed runs are excluded from applicable full verdicts
+    write_packet_full_run_593(run_b / "test-summary-env.json", {"mode": "env", "env": ["FOO"], "started": 600.0, "passed": 50, "failed": 0, "skipped": 0})
+    write_packet_full_run_593(run_b / "test-summary-killed.json", s("full", 650.0, 0, 1, 0, error="run_tests stopped by SIGTERM"))
+    assert pt_review.newest_summary_path(run_b / "test-summary.json") == run_b / "test-summary.json"
+    sec = _packet_sec4(tmp_path, "--tests", str(run_b / "test-summary.json"))
+    assert "- passed 4 · failed 1 · skipped 0" in sec and "passed 99" not in sec and "passed 50" not in sec
 
 
 # ---- test_packet_incidents_592

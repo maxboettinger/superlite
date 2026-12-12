@@ -1757,7 +1757,7 @@ def test_no_test_command_exits_2_with_a_clear_summary(tmp_path):
     cp = rt(tmp_path, "--full")
     assert cp.returncode == 2 and cp.out.strip() == "0 0 0 0.0" and "no test command found" in cp.err
     s = summary(tmp_path)
-    assert set(s) == {"passed", "failed", "skipped", "seconds", "mode", "failures", "skipped_tests", "files", "error"}
+    assert set(s) == {"passed", "failed", "skipped", "seconds", "mode", "failures", "skipped_tests", "files", "error", "started", "run_id"}
     assert s["failed"] == 1 and "no test command found" in s["failures"][0] and "no test command found" in s["error"]
 
 
@@ -1769,7 +1769,7 @@ def test_junit_from_a_node_runner_keeps_the_summary_shape(tmp_path):
     cp = rt(tmp_path, "--full")
     assert cp.returncode == 1 and cp.out.strip().split()[:3] == ["2", "1", "0"], cp.both
     s = summary(tmp_path)
-    assert set(s) == {"passed", "failed", "skipped", "seconds", "mode", "failures", "skipped_tests", "files", "started", "output"}
+    assert set(s) == {"passed", "failed", "skipped", "seconds", "mode", "failures", "skipped_tests", "files", "started", "output", "run_id"}
     assert (s["passed"], s["failed"], s["mode"]) == (2, 1, "full")
     assert s["failures"] == ["tests/feed.test.ts::feed > builds rss: expected 1 to be 2"]
     inc = (tmp_path / ".superlite" / "incidents.jsonl").read_text(encoding="utf-8")
@@ -4770,3 +4770,210 @@ def test_barrel_read_once(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "read_text", boom)
     assert testcmd.JsModules(root, texts).closure({"src/lib"}) == {"src/lib", "src/lib/a", "src/lib/b"}
+
+
+# ---- #2015: bounded pytest discovery prioritizes tests/ and test/ ----
+@pytest.mark.parametrize("test_dir", ("tests", "test"))
+@pytest.mark.parametrize("reverse_order", (False, True))
+def test_pytest_discovery_prioritizes_conventional_roots_2015(tmp_path, monkeypatch, test_dir, reverse_order):
+    root = tmp_path / f"{test_dir}_{reverse_order}"
+    for i in range(450):
+        mk(root, f"aaa/f{i:03d}.txt", "x\n")
+    mk(root, f"{test_dir}/test_ok.py", "def test_ok():\n    assert True\n")
+    real_walk = os.walk
+
+    def ordered_walk(top, *args, **kwargs):
+        for dp, dns, fns in real_walk(top, *args, **kwargs):
+            dns.sort(reverse=reverse_order)
+            yield dp, dns, fns
+
+    monkeypatch.setattr(os, "walk", ordered_walk)
+    assert testcmd._has_pytest_files(root) is True
+    det = testcmd.detect(root)
+    assert det is not None and det["language"] == "python"
+    spec = testcmd.resolve(root)
+    assert spec is not None and spec["python"] is True and spec["source"] == "markers"
+    cli = resolved(root)
+    assert cli is not None and cli["language"] == "python" and cli["python"] is True
+
+
+def test_pytest_discovery_root_noise_and_bounded_fallback_2015(tmp_path):
+    # 450 unrelated files at root do not starve tests/
+    noisy = tmp_path / "noisy_root"
+    for i in range(450):
+        mk(noisy, f"u{i:03d}.txt", "x\n")
+    mk(noisy, "tests/test_ok.py", "def test_ok():\n    assert True\n")
+    assert testcmd.detect(noisy)["language"] == "python"
+
+    # fixture-only tests/ (450 files) does not starve test/ or root test_top.py
+    fixture_starve = tmp_path / "fixture_starve"
+    for i in range(450):
+        mk(fixture_starve, f"tests/fix{i:03d}.json", "{}\n")
+    mk(fixture_starve, "test/test_real.py", "def test_real():\n    assert True\n")
+    assert testcmd.detect(fixture_starve)["language"] == "python"
+
+    root_test = tmp_path / "root_test"
+    for i in range(450):
+        mk(root_test, f"aaa/u{i:03d}.txt", "x\n")
+    mk(root_test, "test_top.py", "def test_top():\n    assert True\n")
+    assert testcmd.detect(root_test)["language"] == "python"
+
+    # directory-boundary threshold stops before entering a later subdir once seen > WALK_LIMIT
+    bounded = tmp_path / "bounded"
+    for i in range(450):
+        mk(bounded, f"aaa/u{i:03d}.txt", "x\n")
+    mk(bounded, "zzz/test_deep.py", "def test_deep():\n    assert True\n")
+    assert testcmd.detect(bounded) is None
+    assert testcmd.resolve(bounded) is None
+
+    # a late match inside a single visited directory past 400 is still found
+    late = tmp_path / "late"
+    for i in range(450):
+        mk(late, f"tests/u{i:03d}.txt", "x\n")
+    mk(late, "tests/test_z.py", "def test_z():\n    assert True\n")
+    assert testcmd.detect(late)["language"] == "python"
+
+
+def test_pytest_discovery_unrelated_explicit_user_and_symlink_2015(tmp_path, monkeypatch):
+    # unrelated-only tree still yields no command
+    only_noise = tmp_path / "only_noise"
+    for i in range(450):
+        mk(only_noise, f"aaa/u{i:03d}.txt", "x\n")
+        mk(only_noise, f"tests/d{i:03d}.txt", "x\n")
+    assert testcmd.detect(only_noise) is None
+    assert testcmd.resolve(only_noise) is None
+
+    # explicit test-cmd.json still wins over tests/
+    explicit = tmp_path / "explicit"
+    for i in range(450):
+        mk(explicit, f"aaa/u{i:03d}.txt", "x\n")
+    mk(explicit, "tests/test_ok.py", "def test_ok():\n    assert True\n")
+    config(explicit, language="shell", test="bash custom.sh", test_file="bash custom.sh {files}")
+    spec = testcmd.resolve(explicit)
+    assert spec["source"] == "test-cmd.json" and spec["command"] == "bash custom.sh"
+
+    # markerless Python repo discovered via tests/ resolves user-level python config
+    user_file = tmp_path / "user-test-cmd.json"
+    user_file.write_text(json.dumps({"python": {"test": "custom-pytest", "test_file": "custom-pytest {files}"}}), encoding="utf-8")
+    monkeypatch.setenv("SUPERLITE_USER_TEST_CMD", str(user_file))
+    markerless = tmp_path / "markerless"
+    for i in range(450):
+        mk(markerless, f"aaa/u{i:03d}.txt", "x\n")
+    mk(markerless, "tests/test_ok.py", "def test_ok():\n    assert True\n")
+    spec = testcmd.resolve(markerless)
+    assert spec["source"] == "user" and spec["command"] == "custom-pytest"
+
+    # file or symlink named tests does not crash or follow symlinks
+    sym_root = tmp_path / "sym_root"
+    mk(sym_root, "tests", "not a dir\n")
+    outside = tmp_path / "outside"
+    mk(outside, "test_outside.py", "def test_out():\n    assert True\n")
+    (sym_root / "test").symlink_to(outside)
+    assert testcmd.detect(sym_root) is None
+
+    # case-variant Tests/ is not double-scanned on case-insensitive filesystems
+    case_root = tmp_path / "case_root"
+    mk(case_root, "Tests/u001.txt", "x\n")
+    visited: list[str] = []
+    real_walk = os.walk
+
+    def spy_walk(top, *args, **kwargs):
+        visited.append(str(top))
+        yield from real_walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", spy_walk)
+    assert testcmd._has_pytest_files(case_root) is False
+    assert visited == [str(case_root)]
+
+
+# ---- #2018: diagnose bare {test_file} placeholder before runner launch ----
+def test_test_file_placeholder_diagnosed_preserving_shell_and_file_2018(tmp_path, capsys):
+    root = tmp_path / "proj"
+    mk(root, "tests/test_a.py", "def test_a():\n    assert True\n")
+    config(root, language="python", test="uv run pytest -q", test_file="uv run pytest {test_file} -q")
+    spec = testcmd.resolve(root, ["tests/test_a.py"])
+    assert spec["command"] == "uv run pytest {test_file} -q" and spec["paths_dropped"] is True
+    # second resolve in same process is deduped
+    testcmd.resolve(root, ["tests/test_a.py"])
+    err = capsys.readouterr().err
+    assert err.count('testcmd: .superlite/test-cmd.json: "test_file" holds {test_file}; the placeholder for --fast paths is {files}') == 1
+
+    # test key holding {test_file} is diagnosed too
+    root_test = tmp_path / "in_test"
+    config(root_test, language="python", test="uv run pytest {test_file} -q")
+    testcmd.resolve(root_test, ["tests/test_a.py"])
+    assert 'testcmd: .superlite/test-cmd.json: "test" holds {test_file}; the placeholder for --fast paths is {files}' in capsys.readouterr().err
+
+    # shell variable syntax ${test_file} is preserved without warning
+    root_shell = tmp_path / "shell_var"
+    config(root_shell, language="shell", test="for test_file in t/*.sh; do bash ${test_file}; done", test_file="bash ${test_file:-t/a.sh} {files}")
+    spec_shell = testcmd.resolve(root_shell, ["t/a.sh"])
+    assert spec_shell["command"] == "bash ${test_file:-t/a.sh} t/a.sh" and spec_shell["paths_dropped"] is False
+    assert capsys.readouterr().err == ""
+
+    # valid {files} expansion emits no warning; mixed {files} + {test_file} expands {files} and still warns
+    root_ok = tmp_path / "valid_files"
+    config(root_ok, language="python", test="uv run pytest -q", test_file="uv run pytest {files} -q")
+    spec_ok = testcmd.resolve(root_ok, ["tests/test_a.py"])
+    assert spec_ok["command"] == "uv run pytest tests/test_a.py -q" and spec_ok["paths_dropped"] is False
+    assert capsys.readouterr().err == ""
+
+    root_mixed = tmp_path / "mixed_files_and_typo"
+    config(root_mixed, language="python", test="uv run pytest -q", test_file="uv run pytest {files} {test_file}")
+    spec_mixed = testcmd.resolve(root_mixed, ["tests/test_a.py"])
+    assert spec_mixed["command"] == "uv run pytest tests/test_a.py {test_file}" and spec_mixed["paths_dropped"] is False
+    assert '"test_file" holds {test_file}; the placeholder for --fast paths is {files}' in capsys.readouterr().err
+
+    # existing {file} diagnostic and mixed {file} + {test_file} both report cleanly
+    root_both = tmp_path / "both"
+    config(root_both, language="python", test="pytest -q", test_file="pytest {file} {test_file}")
+    testcmd.resolve(root_both, ["tests/test_a.py"])
+    err_both = capsys.readouterr().err
+    assert '"test_file" holds {file}; the placeholder for --fast paths is {files}' in err_both
+    assert '"test_file" holds {test_file}; the placeholder for --fast paths is {files}' in err_both
+
+    # CLI testcmd surfaces diagnostic on stderr
+    cli = run(TESTCMD, "--root", str(root), "--fast", "tests/test_a.py")
+    assert cli.returncode == 0
+    assert 'testcmd: .superlite/test-cmd.json: "test_file" holds {test_file}; the placeholder for --fast paths is {files}' in cli.err
+
+
+def test_targeted_run_diagnoses_test_file_before_launching_runner_2018(tmp_path):
+    mk(tmp_path, "tests/test_a.py", "def test_a():\n    assert True\n")
+    stderr_log = tmp_path / "run_stderr.log"
+    seen_before = tmp_path / "seen_before_launch.txt"
+    mk(
+        tmp_path,
+        "fake_runner.py",
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "err = Path(os.environ['CHECK_STDERR']).read_text(encoding='utf-8')\n"
+        "Path(os.environ['SEEN_BEFORE']).write_text(err, encoding='utf-8')\n"
+        "print('ERROR: file or directory not found: ' + ' '.join(sys.argv[1:]), file=sys.stderr)\n"
+        "sys.exit(4)\n",
+    )
+    config(
+        tmp_path,
+        language="python",
+        test=f"{sys.executable} fake_runner.py -q",
+        test_file=f"{sys.executable} fake_runner.py {{test_file}} -q",
+        lock=False,
+    )
+    env = {**os.environ, "CHECK_STDERR": str(stderr_log), "SEEN_BEFORE": str(seen_before)}
+    with open(stderr_log, "w", encoding="utf-8") as err_fh:
+        cp = subprocess.run(
+            [sys.executable, str(ENTRY), RUN_TESTS, "--fast", "tests/test_a.py"],
+            cwd=tmp_path,
+            stdout=subprocess.PIPE,
+            stderr=err_fh,
+            text=True,
+            env=env,
+        )
+    expected = 'testcmd: .superlite/test-cmd.json: "test_file" holds {test_file}; the placeholder for --fast paths is {files}'
+    # runner still received its exit behavior (nonzero, preserved)
+    assert cp.returncode != 0
+    # diagnostic was ALREADY visible in stderr BEFORE fake_runner.py started executing
+    assert expected in seen_before.read_text(encoding="utf-8")
+    full_err = stderr_log.read_text(encoding="utf-8")
+    assert full_err.count(expected) == 1
+    assert full_err.index(expected) < full_err.index("run_tests: output ")

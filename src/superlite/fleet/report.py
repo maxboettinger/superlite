@@ -2,6 +2,7 @@
 """Fleet worker reports: parse a worker's reply into one dict, and build the one-line brief message.
 
     fleet_report.parse(text, label="", allow_json=True) -> {"status", "files", "tests", "red", "reds", "findings", "summary", "concerns", "valid"}
+    (adds optional "unverified_files" only when ambiguous or prose file entries were excluded from "files")
     fleet_report.brief_message(role, path, full=False) -> one line telling a worker to read PATH and how to end its reply (a lead's follows its brief's End line; O(size of the brief), as it reads the brief file)
 
 `parse` never raises. Only a valid last fenced json block sets `valid` True; the last `Status:` line of the reply wins over earlier ones
@@ -39,8 +40,8 @@ RED_TASK = re.compile(r"^[ \t]*(?:[-*][ \t]+)?([*`]*)Red run[ \t]+\(?(" + TID + 
 RED_HEAD = re.compile(r"^[ \t]*(?:[-*][ \t]+)?[*`]*Red runs?[*`]*:[*`]*[ \t]*(.*?)[ \t]*\r?$")  # a `Red run:` header, with or without a value
 RED_ITEM = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[*`]*(" + TID + r")[*`]*:[*`]*[ \t]*(\S.*?)[ \t]*\r?$")  # a per-task item under a header
 FINDING_LINE = re.compile(r"^\s*(?:[-*]\s+)?(\S+?):(\d+)\s+-\s+(.+?)\s+-\s+(.+?)\s+-\s+tier\s+([123])(?:\s+-\s+quote:[ \t]*(.*?))?\s*$", re.M)  # the first `- tier N` followed by the quote tail or the line end ends the fix
-LABEL = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_`]*(files changed|changed files|files touched|files|tests?(?: command| results?)?|results?|summary|concerns|open questions|questions)"
-                   r"[*_`]*[ \t]*:[*_`]*[ \t]*(.*)$", re.I)  # a label line, its text stripped of trailing blanks
+LABEL = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?([*_`]*)(files changed|changed files|files touched|files|tests?(?: command| results?)?|results?|summary|concerns|open questions|questions)"
+                   r"[*_`]*[ \t]*:([*_`]*)[ \t]*(.*)$", re.I)  # a label line, preserving an opening value backtick when the label had none (#2001)
 ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$")  # a list item under a label
 NONE_WORDS = ("none", "(none)", "-", "n/a")
 FULL = "Full review: the packet's FAST PATH line does not apply; review every section and the diff."
@@ -126,13 +127,235 @@ def _none(s: str) -> bool:
     return s.replace("**", "").replace("`", "").strip().rstrip(".;:!").strip().lower() in NONE_WORDS
 
 
+_FINAL_EXT = re.compile(r"[^\s/\\]\.[A-Za-z0-9]{1,12}$")  # final-segment extension, numeric man-page suffixes included
+_LETTER_EXT = re.compile(r"[^\s/\\]\.[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*$")  # extension with at least one letter (not a bare version token like v1.2)
+_DOTFILE = re.compile(r"^\.[A-Za-z0-9][A-Za-z0-9._-]*$")
+_URL = re.compile(r"^(?:https?|ftp|file)://|^mailto:", re.I)
+_DESC_COLON = re.compile(r":(?:\s|$)")
+_DESC_DASH = re.compile(r"\s+(?:[-—–]+|->|→)\s+")
+_TRAILING_PAREN = re.compile(r"\s+\([^()]*\)\s*$")
+_DELIM_AFTER = frozenset(":,;(-—–")
+_LEADING_EMPH = re.compile(r"^(\*\*|__|\*)([^\n]+?)\1(?=$|[\s:,;(\-—–])")  # anchored leading markdown emphasis
+_CONVENTIONAL_ROOT = frozenset({
+    "Makefile", "makefile", "GNUmakefile", "Dockerfile", "Containerfile",
+    "Justfile", "Gemfile", "Procfile", "Rakefile", "Vagrantfile", "Brewfile",
+    "CODEOWNERS", "LICENSE", "README",
+})
+
+
+def _last_seg(s: str) -> str:
+    return s.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def _has_final_ext(s: str) -> bool:
+    return bool(_FINAL_EXT.search(_last_seg(s)))
+
+
+def _has_letter_ext(s: str) -> bool:
+    seg = _last_seg(s)
+    return bool(_FINAL_EXT.search(seg) and _LETTER_EXT.search(seg))
+
+
+def _is_dotfile(s: str) -> bool:
+    return bool(_DOTFILE.match(_last_seg(s)))
+
+
+def _has_sep(s: str) -> bool:
+    return ("/" in s or "\\" in s) and not s.endswith(("/", "\\")) and " / " not in s and " \\ " not in s
+
+
+def _path_shaped(s: str) -> bool:
+    return _has_sep(s) or _has_final_ext(s) or _is_dotfile(s)
+
+
+def _always_bad(s: str) -> bool:
+    return (not s or _none(s) or any(ord(c) < 32 or ord(c) == 127 for c in s)
+            or bool(_URL.match(s)) or s.endswith(("/", "\\")) or " / " in s or " \\ " in s)
+
+
+def _at_delim(s: str, idx: int) -> bool:
+    return idx >= len(s) or s[idx].isspace() or s[idx] in _DELIM_AFTER
+
+
+def _find_closing_quote(s: str, quote: str, start: int) -> int:
+    """First matching QUOTE at or after START followed by EOL, whitespace or a delimiter; -1 when none."""
+    i = start
+    while True:
+        j = s.find(quote, i)
+        if j == -1:
+            return -1
+        if _at_delim(s, j + 1):
+            return j
+        i = j + 1
+
+
+def _split_inline(value: str) -> list[str]:
+    """Split an inline `Files:` value on commas outside backticks, boundary-quoted spans and spaced parentheticals."""
+    out: list[str] = []
+    start, i, n = 0, 0, len(value)
+    while i < n:
+        ch = value[i]
+        if ch == "`":
+            delim = "``" if value.startswith("``", i) else "`"
+            end = value.find(delim, i + len(delim))
+            if end != -1:
+                i = end + len(delim)
+                continue
+        elif ch in ('"', "'") and (i == 0 or value[i - 1].isspace() or value[i - 1] in ",:"):
+            end = _find_closing_quote(value, ch, i + 1)
+            if end != -1:
+                i = end + 1
+                continue
+        elif ch == "(" and i > 0 and value[i - 1].isspace():
+            end = value.find(")", i + 1)
+            if end != -1:
+                i = end + 1
+                continue
+        elif ch == ",":
+            out.append(value[start:i])
+            start = i + 1
+        i += 1
+    out.append(value[start:])
+    return out
+
+
+def _unwrap_leading_emphasis(part: str) -> str:
+    m = _LEADING_EMPH.match(part)
+    if not m:
+        return part
+    return str(m.group(2)).strip() + part[m.end():]
+
+
+def _leading_delimited(part: str, allow_quotes: bool) -> tuple[str | None, str]:
+    """Extract a leading backticked (or quoted when ALLOW_QUOTES) path span; returns (inner, rest) or (None, part)."""
+    if part.startswith("``"):
+        end = part.find("``", 2)
+        if end != -1 and _at_delim(part, end + 2):
+            return part[2:end].strip(), part[end + 2:]
+    elif part.startswith("`"):
+        end = part.find("`", 1)
+        if end != -1 and _at_delim(part, end + 1):
+            return part[1:end].strip(), part[end + 1:]
+    elif allow_quotes and part[:1] in ('"', "'"):
+        end = _find_closing_quote(part, part[0], 1)
+        if end != -1:
+            return part[1:end].strip(), part[end + 1:]
+    return None, part
+
+
+def _validate_explicit(cand: str) -> tuple[str | None, bool]:
+    """Validate an explicitly delimited (backticked/quoted) path candidate; returns (path, is_ambiguous)."""
+    if not cand or _none(cand):
+        return None, False
+    if _always_bad(cand):
+        return None, True
+    if not any(c.isspace() for c in cand):
+        return cand, False
+    if (": " in cand or "; " in cand) and not _path_shaped(cand):
+        return None, True
+    if not _has_sep(cand) and not _has_letter_ext(cand) and not _is_dotfile(cand):
+        return None, True
+    return cand, False
+
+
+def _validate_unquoted_head(head: str, had_desc: bool) -> tuple[str | None, bool]:
+    """Validate an unquoted leading path head (after description split and trailing parenthetical strip)."""
+    head = _TRAILING_PAREN.sub("", head).strip().rstrip(":,;")
+    if not head or _none(head):
+        return None, False
+    if not any(c.isspace() for c in head):
+        if _always_bad(head):
+            return None, True
+        if had_desc and not (_path_shaped(head) or head in _CONVENTIONAL_ROOT):
+            return None, True
+        return head, False
+    toks = head.split()
+    first = toks[0].rstrip(":,;")
+    if _has_letter_ext(first) or _is_dotfile(first):
+        return (None, True) if _always_bad(first) else (first, False)
+    if (("/" in toks[0] or "\\" in toks[0]) and _has_letter_ext(toks[-1])
+            and not any(_has_letter_ext(t.rstrip(":,;")) for t in toks[:-1])):
+        sep_idx = [i for i, t in enumerate(toks) if "/" in t or "\\" in t]
+        if sep_idx == list(range(len(sep_idx))) and not _always_bad(head):
+            return head, False
+    return None, True
+
+
+def _first_desc_sep(part: str) -> re.Match[str] | None:
+    m_col, m_dash = _DESC_COLON.search(part), _DESC_DASH.search(part)
+    if m_col and m_dash:
+        return m_col if m_col.start() <= m_dash.start() else m_dash
+    return m_col or m_dash
+
+
+def _parse_text_file(part: str) -> tuple[str | None, bool]:
+    """Parse one text `Files:` entry into (verified_path, is_ambiguous); never reads mid-line backticks (#2001)."""
+    raw = part.strip()
+    if not raw or _none(raw):
+        return None, False
+    s = _unwrap_leading_emphasis(raw)
+    inner, _ = _leading_delimited(s, allow_quotes=True)
+    if inner is not None:
+        return _validate_explicit(inner)
+    m = _first_desc_sep(s)
+    head, had_desc = (s[:m.start()].strip(), True) if m else (s, False)
+    path, bad = _validate_unquoted_head(head, had_desc)
+    if path is None and not bad and had_desc:
+        return None, True
+    return path, bad
+
+
 def _file_entry(part: str) -> str:
-    """A files entry: its first backticked span, else its first token without a trailing `:,;`."""
-    part = part.strip()
-    m = re.search(r"`([^`]+)`", part)
-    if m:
-        return str(m.group(1)).strip()
-    return part.split(None, 1)[0].rstrip(":,;") if part else ""
+    """A text files entry: the verified leading path, else ""."""
+    path, _ = _parse_text_file(part)
+    return path or ""
+
+
+def _valid_bare_json_path(s: str) -> bool:
+    if _always_bad(s):
+        return False
+    if not any(c.isspace() for c in s):
+        return True
+    toks = s.split()
+    return _has_final_ext(s) and not any(_has_letter_ext(t.rstrip(":,;")) for t in toks[:-1])
+
+
+def _parse_json_file(raw: str) -> tuple[str | None, bool]:
+    """Parse one JSON `files` string into (verified_path, is_ambiguous) (#2001)."""
+    s = raw.strip()
+    if not s or _none(s):
+        return None, False
+    if s.startswith("``") and s.endswith("``") and len(s) > 4 and "``" not in s[2:-2]:
+        return _validate_explicit(s[2:-2].strip())
+    if s.startswith("`") and s.endswith("`") and len(s) > 2 and "`" not in s[1:-1]:
+        return _validate_explicit(s[1:-1].strip())
+    inner, rest = _leading_delimited(s, allow_quotes=False)
+    if inner is not None and (not rest or _DESC_COLON.match(rest) or _DESC_DASH.match(rest) or rest[:1].isspace() and rest.lstrip().startswith("(")):
+        return _validate_explicit(inner)
+    m_col = _DESC_COLON.search(s)
+    if m_col:
+        path, bad = _validate_unquoted_head(s[:m_col.start()].strip(), had_desc=True)
+        return (path, False) if path is not None else (None, True)
+    m_dash = _DESC_DASH.search(s)
+    if m_dash:
+        left_raw = s[:m_dash.start()].strip()
+        left_clean = _TRAILING_PAREN.sub("", left_raw).strip()
+        right_toks = s[m_dash.end():].split()
+        should_split = (
+            _has_letter_ext(left_clean) or _is_dotfile(left_clean)
+            or not _has_final_ext(s)
+            or (_path_shaped(left_clean) and len(right_toks) >= 2 and any("/" in t or "\\" in t for t in right_toks[1:]))
+        )
+        if should_split:
+            path, bad = _validate_unquoted_head(left_raw, had_desc=True)
+            return (path, False) if path is not None else (None, True)
+    if _valid_bare_json_path(s):
+        return s, False
+    if _TRAILING_PAREN.search(s):
+        stripped = _TRAILING_PAREN.sub("", s).strip()
+        if stripped and not _none(stripped) and _valid_bare_json_path(stripped):
+            return stripped, False
+    return None, True
 
 
 def _labelled(text: str) -> dict[str, Any]:
@@ -157,9 +380,11 @@ def _labelled(text: str) -> dict[str, Any]:
             continue
         m = LABEL.match(line) if not bullet or sibling else None  # else a bullet under an open label is an item
         if m:
-            name = m.group(1).lower()
+            opener, name, post, val = m.group(1), m.group(2).lower(), m.group(3), m.group(4).strip()
+            if "`" in post and "`" not in opener:  # keep an opening backtick that starts the value (#2001)
+                val = post[post.index("`"):] + val
             kind = "files" if name.startswith(("file", "changed")) else "tests" if name.startswith(("test", "result")) else "summary" if name == "summary" else "concerns"
-            cur = [kind, m.group(2).strip(), []]
+            cur = [kind, val, []]
             cur_ind = len(line) - len(line.lstrip()) if ITEM.match(line) else None
             (files if kind == "files" else tests if kind == "tests" else summaries if kind == "summary" else concerns).append(cur)
             continue
@@ -171,13 +396,20 @@ def _labelled(text: str) -> dict[str, Any]:
             cur[2].append(m.group(1).strip())
         else:  # a blank or other line ends the items
             cur, cur_ind = None, None
-    out_files = []
+    out_files: list[str] = []
+    unverified: list[str] = []
+    seen_bad: set[str] = set()
     for _, value, items in files:
-        for part in value.split(",") + items if value else items:
-            entry = _file_entry(part)
-            if entry and not _none(entry) and entry not in seen:
-                seen.add(entry)
-                out_files.append(entry)
+        for part in (_split_inline(value) if value else []) + items:
+            raw = part.strip()
+            entry, bad = _parse_text_file(raw)
+            if entry:
+                if entry not in seen:
+                    seen.add(entry)
+                    out_files.append(entry)
+            elif bad and raw and raw not in seen_bad:
+                seen_bad.add(raw)
+                unverified.append(raw)
     first = lambda block: block[1] or (block[2][0] if block[2] else "")
     out_tests = [t for t in (first(b) for b in tests) if t]
     out_concerns = []
@@ -186,7 +418,7 @@ def _labelled(text: str) -> dict[str, Any]:
             part = part.replace("**", "").strip()
             if part and not _none(part):
                 out_concerns.append(part)
-    return {"files": out_files, "tests": "; ".join(out_tests), "summary": first(summaries[0]) if summaries else "", "concerns": out_concerns, "findings": findings}
+    return {"files": out_files, "unverified_files": unverified, "tests": "; ".join(out_tests), "summary": first(summaries[0]) if summaries else "", "concerns": out_concerns, "findings": findings}
 
 
 def _from_json(text: str) -> dict[str, Any] | None:
@@ -214,12 +446,28 @@ def _from_json(text: str) -> dict[str, Any] | None:
             or not isinstance(tests, str) or not isinstance(red, str) or not isinstance(summary, str) or not isinstance(findings, list)
             or not all(_finding_ok(f) for f in findings)):  # one bad finding breaks the block
         return None
+    out_files: list[str] = []
+    unverified: list[str] = []
+    seen, seen_bad = set(), set()
+    for item in files:
+        raw = item.strip()
+        entry, bad = _parse_json_file(raw)
+        if entry:
+            if entry not in seen:
+                seen.add(entry)
+                out_files.append(entry)
+        elif bad and raw and raw not in seen_bad:
+            seen_bad.add(raw)
+            unverified.append(raw)
     concerns = obj.get("concerns")
     if isinstance(concerns, list) and concerns and all(isinstance(x, str) for x in concerns):
         concerns = [c for c in concerns if not _none(c)]  # a none word is no concern
     else:  # else the labelled lines
         concerns = _labelled(text)["concerns"]
-    return {"status": status, "files": files, "tests": tests, "red": red or _red_line(text), "reds": {**_red_tasks(text), **json_reds}, "findings": findings, "summary": summary, "concerns": concerns, "valid": True}
+    out: dict[str, Any] = {"status": status, "files": out_files, "tests": tests, "red": red or _red_line(text), "reds": {**_red_tasks(text), **json_reds}, "findings": findings, "summary": summary, "concerns": concerns, "valid": True}
+    if unverified:
+        out["unverified_files"] = unverified
+    return out
 
 
 def _unrun_item(v: str) -> str:  # one named check, markup stripped; "" for a none word
@@ -273,7 +521,9 @@ def parse(text: str, label: str = "", allow_json: bool = True) -> dict[str, Any]
     if report:
         return report
     lab = _labelled(text)
-    base = {"files": lab["files"], "tests": lab["tests"], "red": _red_line(text), "reds": _red_tasks(text), "findings": [], "summary": lab["summary"], "concerns": lab["concerns"], "valid": False}
+    base: dict[str, Any] = {"files": lab["files"], "tests": lab["tests"], "red": _red_line(text), "reds": _red_tasks(text), "findings": [], "summary": lab["summary"], "concerns": lab["concerns"], "valid": False}
+    if lab["unverified_files"]:
+        base["unverified_files"] = lab["unverified_files"]
     m = VERDICT.search(text)
     if m:
         found = [_finding(g) for g in FINDING_LINE.findall(text)]
