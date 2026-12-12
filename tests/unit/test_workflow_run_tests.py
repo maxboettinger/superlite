@@ -13326,3 +13326,192 @@ def test_run_fleet_wait_reports_green_and_red(proj_run1787, monkeypatch, capsys)
     out = capsys.readouterr().out.splitlines()
     assert any(ln.startswith(f"tests {s1} GREEN") for ln in out), out
     assert any(ln.startswith(f"tests {s2} RED") for ln in out), out
+
+
+# ---- #2013: pointer hygiene, newer-run write guards, foreground full error retention, completion orders ----
+def test_2013_fg_full_clears_stale_pointer_and_keeps_bg_logs(tmp_path):
+    proj = project(tmp_path, "pass")
+    sl = proj / ".superlite"
+    sl.mkdir()
+    bg = sl / "test-summary-20261212T100000-1-abcdef.json"
+    bg_log = bg.with_suffix(".log")
+    bg.write_text(json.dumps({"started": 100.0, "mode": "full", "passed": 0, "failed": 1, "skipped": 0,
+                              "error": "no tests ran", "failures": ["no tests ran"]}), encoding="utf-8")
+    bg_log.write_text("bg failure output\n", encoding="utf-8")
+    (sl / "test-summary.latest").write_text(json.dumps({"id": "old", "summary": str(bg), "started": 100.0, "mode": "full"}), encoding="utf-8")
+    r = run("run_tests", "--full", cwd=proj)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (sl / "test-summary.latest").exists()
+    assert bg.is_file() and bg_log.is_file()
+    cur = json.loads((sl / "test-summary.json").read_text(encoding="utf-8"))
+    full = json.loads((sl / "test-summary-full.json").read_text(encoding="utf-8"))
+    assert cur["run_id"] and cur["run_id"] == full["run_id"] and cur["passed"] == 2
+
+
+def test_2013_fg_full_error_stamps_started_and_survives_fast_run(tmp_path):
+    from superlite.orchestrator import ledger
+    proj = project(tmp_path, "pass")
+    sl = proj / ".superlite"
+    sl.mkdir()
+    # First a green full run
+    assert run("run_tests", "--full", cwd=proj).returncode == 0
+    # Then a foreground full run with no tests collected (exit 5 -> no_result)
+    (proj / "test_pass.py").write_text("x = 1\n", encoding="utf-8")
+    r_err = run("run_tests", "--full", cwd=proj)
+    assert r_err.returncode == 1
+    err_copy = sl / "test-summary-full-error.json"
+    assert err_copy.is_file()
+    err_data = json.loads(err_copy.read_text(encoding="utf-8"))
+    assert isinstance(err_data.get("started"), float) and err_data.get("run_id") and err_data.get("error")
+    # Later fast run must not erase the foreground full error
+    (proj / "test_pass.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    assert run("run_tests", "--fast", "test_pass.py", cwd=proj).returncode == 0
+    assert json.loads((sl / "test-summary.json").read_text(encoding="utf-8"))["mode"] == "fast"
+    runs = ledger.run_summaries(sl / "test-summary.json")
+    assert any(r.get("run_id") == err_data["run_id"] for r in runs)
+
+
+def test_2013_reverse_completion_orders_and_three_run_pointer_retention(tmp_path):
+    from superlite.orchestrator import ledger
+    rt = importlib.import_module("superlite.workflow.run_tests")
+    sl = tmp_path / ".superlite"
+    sl.mkdir()
+    pub = sl / "test-summary.json"
+    c_pass = {"passed": 22, "failed": 0, "skipped": 0, "skipped_tests": []}
+    c_fail = {"passed": 10, "failed": 1, "skipped": 0, "skipped_tests": []}
+
+    # 1) Overlapping foreground full runs finishing in reverse start order: newer failure stays
+    rt.write_summary(pub, "full", c_fail, [("a.py", 1, "test_x: bad")], 1.0, started=200.0)
+    rt.write_summary(pub, "full", c_pass, [], 1.0, started=100.0)
+    assert json.loads(pub.read_text(encoding="utf-8"))["failed"] == 1
+    assert json.loads((sl / "test-summary-full.json").read_text(encoding="utf-8"))["failed"] == 1
+
+    # 2) Older background full finishes after newer foreground full: skips clobbering and unlinks stale pointer
+    bg_path = sl / "test-summary-20261212T100000-1-111111.json"
+    rt.atomic_write(rt.pointer_path(pub), json.dumps({"id": "bg1", "summary": str(bg_path), "started": 150.0, "mode": "full"}))
+    rt.write_summary(bg_path, "full", c_pass, [], 1.0, started=150.0)
+    ns = type("A", (), {"run_id": "bg1", "publish": str(pub), "summary": str(bg_path)})()
+    rt.publish_summary(ns)
+    assert json.loads(pub.read_text(encoding="utf-8"))["failed"] == 1
+    assert not rt.pointer_path(pub).exists()
+
+    # 3) Fast run starts & finishes during an in-flight failing background full run: pointer kept!
+    sl2 = tmp_path / "case3"
+    sl2.mkdir()
+    pub2 = sl2 / "test-summary.json"
+    bg2 = sl2 / "test-summary-20261212T100000-1-222222.json"
+    rt.atomic_write(rt.pointer_path(pub2), json.dumps({"id": "bg2", "summary": str(bg2), "started": 100.0, "mode": "full"}))
+    rt.write_summary(pub2, "fast", {"passed": 3, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.2, started=150.0)
+    assert rt.pointer_path(pub2).exists()  # fast run never unlinks .latest
+    rt.write_summary(bg2, "full", {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 1.0, error="no tests ran", started=100.0)
+    rt.publish_summary(type("A", (), {"run_id": "bg2", "publish": str(pub2), "summary": str(bg2)})())
+    assert rt.pointer_path(pub2).exists()
+    assert ledger.newest_summary_path(pub2) == bg2
+
+    # 4) Three-run sequence: bg full starts -> newer fg full fails -> fast overwrites primary -> bg full finishes -> pointer kept, newest_summary_path returns fg full fail
+    sl3 = tmp_path / "case4"
+    sl3.mkdir()
+    pub3 = sl3 / "test-summary.json"
+    bg3 = sl3 / "test-summary-20261212T100000-1-333333.json"
+    rt.atomic_write(rt.pointer_path(pub3), json.dumps({"id": "bg3", "summary": str(bg3), "started": 100.0, "mode": "full"}))
+    rt.write_summary(pub3, "full", c_fail, [("a.py", 1, "test_x: bad")], 1.0, started=200.0)
+    rt.write_summary(pub3, "fast", {"passed": 3, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.2, started=250.0)
+    rt.write_summary(bg3, "full", c_pass, [], 1.0, started=100.0)
+    rt.publish_summary(type("A", (), {"run_id": "bg3", "publish": str(pub3), "summary": str(bg3)})())
+    assert rt.pointer_path(pub3).exists()
+    assert ledger.newest_summary_path(pub3) == sl3 / "test-summary-full.json"
+
+
+def test_2013_legacy_primary_only_error_preserved_before_fast_overwrite_and_record_pointer_guard(tmp_path):
+    from superlite.orchestrator import ledger
+    rt = importlib.import_module("superlite.workflow.run_tests")
+    sl = tmp_path / ".superlite"
+    sl.mkdir()
+    pub = sl / "test-summary.json"
+    p_pass = sl / "test-summary-full.json"
+    p_pass.write_text(json.dumps({"mode": "full", "started": 100.0, "passed": 22, "failed": 0, "skipped": 0}), encoding="utf-8")
+    pub.write_text(json.dumps({"mode": "full", "started": 100.0, "passed": 0, "failed": 1, "skipped": 0, "error": "no tests ran", "failures": ["no tests ran"]}), encoding="utf-8")
+    os.utime(p_pass, (2000, 2000))
+    os.utime(pub, (2000, 2000))
+    rt.write_summary(pub, "fast", {"passed": 1, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.1, started=300.0)
+    err_copy = sl / "test-summary-full-error.json"
+    assert err_copy.is_file() and int(err_copy.stat().st_mtime) == 2000
+    assert ledger.run_summaries(pub)[0]["mode"] == "fast"
+    # Newer live background pointer is preserved when an older --record completes
+    sl2 = tmp_path / "rec"
+    sl2.mkdir()
+    pub2 = sl2 / "test-summary.json"
+    live_bg = sl2 / "test-summary-20261212T100000-1-livebg.json"
+    live_bg.with_suffix(".pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+    rt.atomic_write(rt.pointer_path(pub2), json.dumps({"id": "livebg", "summary": str(live_bg), "started": time.time() + 60, "mode": "full"}))
+    rt.clear_stale_pointer(pub2, started=time.time(), run_id="rec1", mode="recorded")
+    assert rt.pointer_path(pub2).exists()
+
+
+def test_2013_review_run_id_scoping_wait_dead_record_guard_and_bg_fast_preserve(tmp_path, monkeypatch):
+    rt = importlib.import_module("superlite.workflow.run_tests")
+    sl = tmp_path / ".superlite"
+    sl.mkdir()
+    pub = sl / "test-summary.json"
+    counts = {"passed": 1, "failed": 0, "skipped": 0, "skipped_tests": []}
+
+    # (2a) CURRENT_RUN_ID does not leak after run_main (normal exit or exception); direct write_summary calls stay distinct
+    monkeypatch.chdir(tmp_path)
+    assert rt.run_main(["--record", "--passed", "1", "--command", "x.sh", "--summary", str(pub), "--ledger", str(sl / "p.md")]) == 0
+    assert rt.CURRENT_RUN_ID is None
+    with pytest.raises(SystemExit):
+        rt.run_main(["--help"])
+    assert rt.CURRENT_RUN_ID is None
+    rt.write_summary(sl / "d1.json", "fast", counts, [], 0.1, started=10.0)
+    rt.write_summary(sl / "d2.json", "fast", counts, [], 0.1, started=10.0)
+    d1 = json.loads((sl / "d1.json").read_text(encoding="utf-8"))
+    d2 = json.loads((sl / "d2.json").read_text(encoding="utf-8"))
+    assert d1["run_id"] != d2["run_id"]
+
+    # (2b) wait_background dead summary stamps dead run's own run_id (not waiter's) and never clobbers a newer primary
+    sl_dead = tmp_path / "dead"
+    sl_dead.mkdir()
+    pub_dead = sl_dead / "test-summary.json"
+    dead_rid = "20261212T100000-999999-dead01"
+    mine = sl_dead / f"test-summary-{dead_rid}.json"
+    mine.with_suffix(".pid").write_text("999999\n", encoding="utf-8")
+    mine.with_suffix(".meta").write_text(json.dumps({"started": 100.0, "mode": "full", "limit": 60.0}), encoding="utf-8")
+    rt.atomic_write(rt.pointer_path(pub_dead), json.dumps({"id": dead_rid, "summary": str(mine), "started": 100.0, "mode": "full"}))
+    # Newer full verdict already sits at primary
+    rt.write_summary(pub_dead, "full", {"passed": 22, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 1.0, started=200.0)
+    monkeypatch.setattr(rt, "pid_gone", lambda p: 999999)
+    assert rt.run_main(["--wait", str(mine), "--summary", str(pub_dead)]) == 1
+    assert rt.CURRENT_RUN_ID is None
+    dead_data = json.loads(mine.read_text(encoding="utf-8"))
+    assert dead_data["run_id"] == dead_rid and dead_data["started"] == 100.0
+    assert json.loads(pub_dead.read_text(encoding="utf-8"))["passed"] == 22  # newer primary not clobbered
+
+    # (3) record_run with older started must not corrupt a newer full summary at primary with scope/recorded
+    sl_rec = tmp_path / "rec_guard"
+    sl_rec.mkdir()
+    pub_rec = sl_rec / "test-summary.json"
+    rt.write_summary(pub_rec, "full", {"passed": 22, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 1.0, started=500.0)
+    newer_ptr_bg = sl_rec / "test-summary-20261212T100000-1-live99.json"
+    newer_ptr_bg.with_suffix(".pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+    rt.atomic_write(rt.pointer_path(pub_rec), json.dumps({"id": "live99", "summary": str(newer_ptr_bg), "started": 600.0, "mode": "full"}))
+    rec_ns = type("A", (), {"passed": 3, "failed": 0, "skipped": 0, "seconds": 0.5, "command": "ext.sh",
+                            "scope": "external", "summary": str(pub_rec), "ledger": str(sl_rec / "p.md"), "started": 100.0})()
+    assert rt.record_run(rec_ns) == 0
+    cur_rec = json.loads(pub_rec.read_text(encoding="utf-8"))
+    assert cur_rec["mode"] == "full" and cur_rec["passed"] == 22 and "recorded" not in cur_rec and "scope" not in cur_rec
+    assert rt.pointer_path(pub_rec).exists()
+
+    # (4) publish_summary for a background fast run preserves a legacy primary-only full error before overwriting
+    sl_bg = tmp_path / "bg_fast"
+    sl_bg.mkdir()
+    pub_bg = sl_bg / "test-summary.json"
+    pub_bg.write_text(json.dumps({"mode": "full", "started": 100.0, "passed": 0, "failed": 1, "skipped": 0,
+                                  "error": "no tests ran", "failures": ["no tests ran"]}), encoding="utf-8")
+    os.utime(pub_bg, (2000, 2000))
+    bg_fast = sl_bg / "test-summary-20261212T100500-1-fast01.json"
+    rt.atomic_write(rt.pointer_path(pub_bg), json.dumps({"id": "fast01", "summary": str(bg_fast), "started": 300.0, "mode": "fast"}))
+    rt.write_summary(bg_fast, "fast", counts, [], 0.1, started=300.0)
+    rt.publish_summary(type("A", (), {"run_id": "fast01", "publish": str(pub_bg), "summary": str(bg_fast)})())
+    err_copy = sl_bg / "test-summary-full-error.json"
+    assert err_copy.is_file() and int(err_copy.stat().st_mtime) == 2000
+    assert json.loads(pub_bg.read_text(encoding="utf-8"))["mode"] == "fast"

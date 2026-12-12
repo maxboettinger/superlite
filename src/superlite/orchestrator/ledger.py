@@ -196,42 +196,196 @@ def stale_test_failure(entry: dict[str, Any], summary: dict[str, Any] | None) ->
     return not counts[1]
 
 
+def killed(summary: dict[str, Any]) -> bool:
+    """A run that was stopped or killed (its `error` says so): no result."""
+    err = str(summary.get("error") or "")
+    return bool(err) and ("stopped by" in err or "were killed" in err or "SIGTERM" in err)
+
+
+def applicable_full(summary: object) -> bool:
+    """True when summary is an applicable full-suite verdict: mode full, not recorded or --env, and either has a result or a non-killed error."""
+    if not isinstance(summary, dict):
+        return False
+    if summary.get("mode") != "full" or summary.get("recorded") or summary.get("env"):
+        return False
+    return _has_result(summary) or (bool(summary.get("error")) and not killed(summary))
+
+
+def _is_failing_verdict(summary: dict[str, Any]) -> int:
+    """1 when the summary represents a failure/error verdict, else 0 (used on exact legacy time ties)."""
+    if summary.get("error") and not killed(summary):
+        return 1
+    failed = summary.get("failed")
+    if isinstance(failed, int) and failed > 0:
+        return 1
+    return 1 if summary.get("failures") else 0
+
+
+def _freeze_files(files: object) -> tuple[tuple[str, tuple[Any, ...]], ...]:
+    if not isinstance(files, dict):
+        return ()
+    out: list[tuple[str, tuple[Any, ...]]] = []
+    for k, v in sorted((str(k), v) for k, v in files.items()):
+        out.append((k, tuple(v) if isinstance(v, list) else (v,)))
+    return tuple(out)
+
+
+def summary_identity(summary: dict[str, Any]) -> tuple[Any, ...]:
+    """Run identity shared by copies of one run; legacy summaries without run_id include coverage and failure details so distinct runs do not merge."""
+    rid = summary.get("run_id")
+    if isinstance(rid, str) and rid:
+        return ("id", rid)
+    fails = summary.get("failures")
+    fail_key = tuple(str(x) for x in fails) if isinstance(fails, list) else ()
+    return (
+        "legacy",
+        _num(summary.get("started")),
+        summary.get("mode"),
+        summary.get("passed"),
+        summary.get("failed"),
+        summary.get("skipped"),
+        summary.get("task"),
+        summary.get("error"),
+        summary.get("recorded"),
+        summary.get("scope"),
+        _freeze_files(summary.get("files")),
+        fail_key,
+    )
+
+
+def summary_prepub_key(summary: dict[str, Any]) -> tuple[int, float, str]:
+    """Pre-publication order key `(is_timed, started, run_id)` shared by write guards and verdict ranking."""
+    started = _num(summary.get("started"))
+    rid = str(summary.get("run_id") or "") if isinstance(summary.get("run_id"), str) else ""
+    return (1, started, rid) if started is not None else (0, 0.0, rid)
+
+
+def summary_rank(summary: dict[str, Any], mtime: float = 0.0, name: str = "") -> tuple[int, float, str, float, int, str]:
+    """Total verdict rank (higher wins): timed before untimed, started desc, run_id desc, then mtime desc, failure-over-pass on exact legacy tie, filename desc."""
+    started = _num(summary.get("started"))
+    rid = str(summary.get("run_id") or "") if isinstance(summary.get("run_id"), str) else ""
+    fail_bit = _is_failing_verdict(summary)
+    if started is not None:
+        return (1, started, rid, mtime, fail_bit, name)
+    return (0, 0.0, rid, mtime, fail_bit, name)
+
+
+def _in_run_dir(target: Path, run_dir: Path) -> bool:
+    """True when target resolves inside run_dir (confines pointer targets to the active run directory)."""
+    try:
+        return target.resolve().parent == run_dir.resolve()
+    except OSError:
+        return False
+
+
+def _file_mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _pick_representative(copies: list[tuple[Path, dict[str, Any], float]], primary: Path) -> tuple[Path, dict[str, Any], float]:
+    """Choose one stable representative for a run identity: prefer a retained copy over the primary path, breaking ties by fixed filename order."""
+    prim = primary.resolve()
+
+    def key(item: tuple[Path, dict[str, Any], float]) -> tuple[int, str]:
+        p = item[0]
+        try:
+            is_retained = 1 if p.resolve() != prim else 0
+        except OSError:
+            is_retained = 1 if p != primary else 0
+        return (is_retained, p.name)
+
+    return max(copies, key=key)
+
+
 def _pointer(summary: Path) -> dict[str, Any] | None:
     d = load_summary(summary.with_name(summary.stem + ".latest"))
     return d if d and d.get("summary") else None
 
 
-def newest_summary_path(path: Path) -> Path:
+def _confined_pointer_target(path: Path) -> Path | None:
     ptr = _pointer(path)
-    if ptr and ptr.get("mode") == "full" and Path(str(ptr["summary"])).is_file():
-        return Path(str(ptr["summary"]))
-    return path
+    if not ptr or ptr.get("mode") != "full":
+        return None
+    target = Path(str(ptr["summary"]))
+    if not _in_run_dir(target, path.parent) or not target.is_file():
+        return None
+    return target
+
+
+def newest_summary_path(path: Path) -> Path:
+    """Pointer resolver: returns path unless a confined full pointer is active; when active, ranks confined pointer target against path and retained foreground full copies."""
+    target = _confined_pointer_target(path)
+    if target is None:
+        return path
+    candidates = [
+        target,
+        path,
+        path.with_name(f"{path.stem}-full{path.suffix}"),
+        path.with_name(f"{path.stem}-full-error{path.suffix}"),
+    ]
+    groups: dict[tuple[Any, ...], list[tuple[Path, dict[str, Any], float]]] = {}
+    seen: set[Path] = set()
+    for p in candidates:
+        if not _in_run_dir(p, path.parent) or not p.is_file():
+            continue
+        rp = p.resolve()
+        if rp in seen:
+            continue
+        seen.add(rp)
+        d = load_summary(p)
+        if d is not None:
+            groups.setdefault(summary_identity(d), []).append((p, d, _file_mtime(p)))
+    best_path: Path | None = None
+    best_rank: tuple[int, float, str, float, int, str] | None = None
+    for copies in groups.values():
+        p, d, mt = _pick_representative(copies, path)
+        if not applicable_full(d):
+            continue
+        rank = summary_rank(d, mt, p.name)
+        if best_rank is None or rank > best_rank:
+            best_rank = rank
+            best_path = p
+    return best_path if best_path is not None else target
 
 
 BASE_SKIPS_FILE = "test-summary-base.json"
 
 
-def run_summaries(path: Path) -> list[dict[str, Any]]:
-    """Every readable test summary of the run, newest first: the one the packet reads, then `path` and `test-summary-*.json` by mtime."""
+def run_summary_entries(path: Path) -> list[tuple[dict[str, Any], float, str]]:
+    """Deduplicated readable summaries of the active run directory as `(summary, rep_mtime, rep_name)`, ordered by mtime desc with timed summaries sorted in place by verdict rank."""
     first = newest_summary_path(path)
-    rest = [path] + [p for p in path.parent.glob("test-summary-*.json") if p.name != BASE_SKIPS_FILE]  # the base-skips file is no run (#886)
-
-    def mtime(p: Path) -> float:
-        try:
-            return p.stat().st_mtime
-        except OSError:
-            return 0.0
-    rest.sort(key=mtime, reverse=True)
-    out: list[dict[str, Any]] = []
+    raw_paths: list[Path] = [first, path] + [p for p in path.parent.glob("test-summary-*.json") if p.name != BASE_SKIPS_FILE]  # the base-skips file is no run (#886)
+    groups: dict[tuple[Any, ...], list[tuple[Path, dict[str, Any], float]]] = {}
     seen: set[Path] = set()
-    for p in [first] + rest:
-        if p in seen:
+    for p in raw_paths:
+        if not p.is_file() or not _in_run_dir(p, path.parent):
             continue
-        seen.add(p)
+        rp = p.resolve()
+        if rp in seen:
+            continue
+        seen.add(rp)
         d = load_summary(p)
         if d is not None:
-            out.append(d)
-    return out
+            groups.setdefault(summary_identity(d), []).append((p, d, _file_mtime(p)))
+    reps: list[tuple[Path, dict[str, Any], float]] = [_pick_representative(copies, path) for copies in groups.values()]
+    reps.sort(key=lambda item: (item[2], item[0].name), reverse=True)
+    timed_idx = [i for i, item in enumerate(reps) if _num(item[1].get("started")) is not None]
+    timed_sorted = sorted(
+        (reps[i] for i in timed_idx),
+        key=lambda item: summary_rank(item[1], item[2], item[0].name),
+        reverse=True,
+    )
+    for idx, item in zip(timed_idx, timed_sorted):
+        reps[idx] = item
+    return [(d, mt, p.name) for p, d, mt in reps]
+
+
+def run_summaries(path: Path) -> list[dict[str, Any]]:
+    """Every readable test summary of the run, newest first: deduplicated with retained-copy preference and timed summaries ordered by verdict rank."""
+    return [d for d, _mt, _nm in run_summary_entries(path)]
 
 
 def _listed(entry: dict[str, Any], summary: dict[str, Any]) -> bool:
