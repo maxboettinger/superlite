@@ -874,8 +874,7 @@ def _inproc(tmp_path, monkeypatch, entries, args, plugin_root=None, cwd=None):
     for m in (mod, importlib.import_module("superlite.feedback.store")):  # cli and store each read it
         monkeypatch.setattr(m, "PLUGIN_ROOT", plugin_root or tmp_path)  # no git origin there
     monkeypatch.setenv("SUPERLITE_HOME", str(home))
-    if cwd:
-        monkeypatch.chdir(cwd)
+    monkeypatch.chdir(cwd or tmp_path)  # triage --brief without --plan writes ./.superlite; never the repo's (#1961)
     buf, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
         rc = mod.main(args)
