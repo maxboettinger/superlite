@@ -1,5 +1,6 @@
 """Fixture HTTP service: GET/POST /echo; GET /crash closes the listener (a simulated server crash)."""
 import json
+import socket
 import socketserver
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -44,6 +45,13 @@ class Server(HTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
     def crash(self):
+        # On WSL2 a closed listener can go on accepting into its backlog and reset those connections
+        # later (issue #1940); shutdown stops the listening at once. Where shutdown raises on a
+        # listener, close alone stops it, as before.
+        try:
+            self.socket.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.socket.close()  # the serve loop dies on its next select
 
 
