@@ -5,7 +5,7 @@
 
 Three layers, later wins per key: built-in config/run-configs.json, machine $SUPERLITE_HOME/run-configs.json,
 project <P>/.superlite/run-configs.json. A run's active config is the snapshot <state dir>/run-config.json.
-Library: ConfigError, load_text, resolve, write_active, active.
+Library: ConfigError, load_text, resolve, write_active, active, package_reviews.
 """
 from __future__ import annotations
 
@@ -27,7 +27,8 @@ VARIANTS = ("default", "lean")  # lead brief text ids
 TTLS = (None, "5m", "1h")
 ROLES = ("implementer", "fixer", "package-reviewer", "final-reviewer", "research", "checker", "writer")
 SECTIONS = ("lead", "cache_ttl", "workers")
-LEAD_KEYS = ("model", "effort", "autocompact", "deny", "mcp", "text", "build_model", "build_effort", "idle_minutes")
+LEAD_KEYS = ("model", "effort", "autocompact", "deny", "mcp", "text", "build_model", "build_effort", "idle_minutes", "package_reviews")
+PACKAGE_REVIEWS = ("all", "selective")  # lead.package_reviews; absent means all
 
 
 class ConfigError(ValueError):
@@ -69,6 +70,8 @@ def _lead(src: str, name: str, lead: dict[str, Any]) -> None:
             _bad(src, name, w, 'must be "project" or a list of non-empty strings')
         elif k == "text" and v not in VARIANTS:
             _bad(src, name, w, f"{v} is not one of {', '.join(VARIANTS)}")
+        elif k == "package_reviews" and v not in PACKAGE_REVIEWS:
+            _bad(src, name, w, f"{v} is not one of {', '.join(PACKAGE_REVIEWS)}")
 
 
 def _check(src: str, name: str, cfg: object) -> None:
@@ -213,6 +216,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+
+
+def package_reviews(rc: dict[str, Any]) -> str:
+    """The config's package review mode: `selective` reviews only tasks with a review reason, `all` (absent) also reviews every package."""
+    return "selective" if (rc.get("lead") or {}).get("package_reviews") == "selective" else "all"
 
 
 def build_lead(rc: dict[str, Any]) -> dict[str, Any] | None:

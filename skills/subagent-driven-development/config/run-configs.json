@@ -1,5 +1,5 @@
 {
- "_comment": "Built-in run configs (#681). Layers on top: $SUPERLITE_HOME/run-configs.json (machine), <project>/.superlite/run-configs.json (project); later wins per key. Config: lead{model,effort,autocompact,deny,mcp,text,build_model,build_effort,idle_minutes}, cache_ttl{lead,workers}, workers{role: model|null}. build_model set: a build lead on that model runs the plan the planning lead wrote (#699).",
+ "_comment": "Built-in run configs (#681). Layers on top: $SUPERLITE_HOME/run-configs.json (machine), <project>/.superlite/run-configs.json (project); later wins per key. Config: lead{model,effort,autocompact,deny,mcp,text,build_model,build_effort,idle_minutes,package_reviews}, cache_ttl{lead,workers}, workers{role: model|null}. build_model set: a build lead on that model runs the plan the planning lead wrote (#699). package_reviews: absent is all; pkg-selective sets selective, the arm of the selective package review experiment (#1964).",
  "default": "default",
  "configs": {
   "default": {
@@ -13,6 +13,7 @@
    },
    "cache_ttl": {"lead": "1h", "workers": "1h"},
    "workers": {"implementer": null, "fixer": null, "package-reviewer": null, "final-reviewer": null}
-  }
+  },
+  "pkg-selective": {"lead": {"package_reviews": "selective"}}
  }
 }

@@ -15,7 +15,7 @@ task's agent in the pool (`current: Tn`) gets `current` cleared, `busy: false`, 
 its `tasks`. `--dispatch` then prints `next:` and the `dispatch` lines (ready tasks and
 agents) for the updated ledger, with the run's batch setting (`--batch`, else the plan's experiment claim, as
 `dispatch` does); a dispatch failure only warns, the commits stand. (5) A `--plan` naming a run folder resolves to its plan file (`orchestrator.plan_file`; none: exit 2).
-(6) With `--dispatch` and fleet on, one `review: Tn (why); run sl fleet spawn --for-review Tn --plan P` line per task this call committed that `fleet_io.review_hints` lists.
+(6) With `--dispatch` and fleet on, one `review: Tn (why); run sl fleet spawn --for-review Tn --plan P` line per task this call committed that `fleet_io.review_hints` lists; fleet off under run config `package_reviews: selective`, `review: Tn (why); start one superlite:package-reviewer on Tn` (#1964).
 (7) Refuses while .superlite/render-edits.json lists applied render edits (B118 follow-up).
 (8) A new checkpoint of a task whose fleet report shows no red run (`workflow.hints.red_gap`) prints `Tn: no red run (why); its review must prove each new test can fail` on stderr (#606).
 
@@ -1635,11 +1635,12 @@ def main(argv: list[str] | None = None) -> int:  # git spawns per task; one proc
             dispatch.render(*dispatch.run(a.plan, a.pool, a.ledger, None, a.running, a.cap, batch=batch))  # see dispatch.run
         except (SystemExit, Exception) as e:
             print(f"warning: dispatch failed ({e}); run `dispatch` after fixing it", file=sys.stderr)
-        try:  # review hints for the tasks this call committed, only while fleet is on (#455)
+        try:  # review hints for the tasks this call committed, while fleet is on (#455) or the run config reviews selectively (#1964)
             from superlite.workflow import hints  # lazy
             from superlite.core.stores import fleet as fleet_state
-            if committed and fleet_state.is_on(sd):
-                for line in hints.hint_lines(sd, a.plan, nt.SCRIPTS / "sl", set(committed)):
+            fleet_on = bool(committed) and fleet_state.is_on(sd)
+            if fleet_on or (committed and hints.selective_reviews(sd)):  # selective, fleet off: these lines are the only review selector
+                for line in hints.hint_lines(sd, a.plan, nt.SCRIPTS / "sl", set(committed), fleet=fleet_on):
                     print(line)
         except Exception as e:
             print(f"warning: no review hints ({e})", file=sys.stderr)

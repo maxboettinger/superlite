@@ -4941,6 +4941,47 @@ def test_hint_lines_text(tmp_path):
     assert lines == [f"review: T1 T2 T3 ({'; '.join(fio.review_hints(sd, plan)[0][1])}); run /sl fleet spawn --for-review T1 T2 T3 --plan {plan}"]
     assert fio.hint_lines(sd, plan, "/sl", {"T9"}) == []
 
+# ---- selective package reviews (#1964): under selective an open incident is a review reason and the one-task fallback goes; all stays as it was
+def _incidents(sd, *rows):
+    (sd / "incidents.jsonl").write_text("".join(json.dumps({"line": 0, "epoch": 1.0, **r}) + "\n" for r in rows), encoding="utf-8")
+
+def _selective(sd):
+    from superlite.core import run_config
+    run_config.write_active(sd, run_config.resolve("pkg-selective"))
+
+def test_open_incident_is_a_review_reason_under_selective_only_until_resolved(tmp_path):
+    sd, plan = mk(tmp_path)
+    ledger(sd, "T4")
+    _incidents(sd, {"file": "src/z.py", "line": 3, "context": "probe failed", "agent": "probe_run"})
+    assert fio.review_hints(sd, plan) == [("T4", ["Complexity 6"])]  # all: unchanged
+    _selective(sd)
+    assert fio.review_hints(sd, plan) == [("T4", ["Complexity 6", "open incident src/z.py:3"])]
+    _incidents(sd, {"file": "src/z.py", "line": 3, "context": "probe failed", "agent": "probe_run"},
+               {"file": "src/z.py", "line": 3, "context": "fixed: guard added", "resolution": "fixed"})
+    assert fio.review_hints(sd, plan) == [("T4", ["Complexity 6"])]
+
+def test_open_incident_naming_the_task_is_a_review_reason(tmp_path):
+    text = ("# Plan\n**Goal:** x.\n\n### T1 one · Complexity 2 · Est. context 30k\n**Owns:** src/a.py\n\n"
+            "### T10 ten · Complexity 2 · Est. context 30k\n**Owns:** src/b.py\n")
+    sd, plan = mk(tmp_path, text)
+    _incidents(sd, {"file": "docs/plans/p.md", "context": "BLOCKED T1: no fixture", "agent": "coordinator"})
+    inc = fio.open_incidents(sd)
+    assert fio.review_reasons(plan, "T1", inc, selective=True) == ["open incident docs/plans/p.md:0"]
+    assert fio.review_reasons(plan, "T10", inc, selective=True) == []
+    assert fio.review_reasons(plan, "T1", inc) == []  # all: no incident reason
+
+def test_selective_package_reviews_drop_the_only_task_fallback(tmp_path):
+    sd, plan = mk(tmp_path, "# Plan\n**Goal:** x.\n\n### T1 only · Complexity 2 · Est. context 30k\n**Owns:** src/a.py\n")
+    ledger(sd, "T1")
+    assert fio.review_hints(sd, plan) == [("T1", ["only task"])]
+    assert "Why: T1: only task" in fio.review_brief(sd, plan, ["T1"], "/sl/sl", "/sl").splitlines()
+    _selective(sd)
+    assert fio.review_hints(sd, plan) == []
+    assert "Why: T1: asked for" in fio.review_brief(sd, plan, ["T1"], "/sl/sl", "/sl").splitlines()
+    _incidents(sd, {"file": "src/a.py", "context": "probe failed", "agent": "probe_run"})
+    assert fio.review_hints(sd, plan) == [("T1", ["open incident src/a.py:0"])]
+    assert "Why: T1: open incident src/a.py:0" in fio.review_brief(sd, plan, ["T1"], "/sl/sl", "/sl").splitlines()
+
 def test_for_dispatch_prints_held_line(world, monkeypatch, capsys):
     from superlite.workflow import dispatch
     sd = world.sd

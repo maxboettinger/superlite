@@ -474,7 +474,7 @@ def _write_brief(sd: Path, data: dict[str, Any], batch: dict[str, Any], wt: Path
     ctx = {"sl": str(HERE / "sl"), "backlog_md": str(HERE.parent / "backlog.md"), "repo": data.get("repo", ""),
            "approved": data.get("approved_ship"), "titles": data.get("titles", {}), "summaries": picked,
            "resume": batch["state"] == "parked" and bool(batch.get("worktree")), "worktree": str(wt),
-           "text": brc["lead"].get("text"), "owned": _owned(sd, starting)}
+           "text": brc["lead"].get("text"), "package_reviews": run_config.package_reviews(brc), "owned": _owned(sd, starting)}
     if (data.get("sealed") or {}).get("issue_dir"):
         ctx["issue_dir"] = data["sealed"]["issue_dir"]
     if rest:

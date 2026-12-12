@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from superlite.core import jsonfile
+from superlite.core.run_config import SECTIONS  # the config sections an arm may differ in
 from superlite.metrics.history import home  # $SUPERLITE_HOME
 
 if TYPE_CHECKING:
@@ -21,9 +22,6 @@ NAME = "experiment.json"
 
 
 ARMS_NAME = "experiments.json"
-
-
-SECTIONS = ("lead", "cache_ttl", "workers")
 
 
 class ExperimentError(ValueError):
