@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from superlite.core import run_config
 from superlite.core.stores import fleet as fleet_store
 from superlite.plan import next_tasks as nt
 from superlite.core import plan as core_plan
@@ -36,7 +37,33 @@ def ledger_commits(ledger: str | Path) -> dict[str, list[str]]:  # {task: its `c
     return out
 
 
-def review_reasons(plan: str | Path, tid: str) -> list[str]:  # why TID is worth a package review; KeyError for a task the plan lacks
+def selective_reviews(sd: str | Path) -> bool:  # the run's config (snapshot, else the layered default) sets package_reviews selective
+    return run_config.package_reviews(run_config.active(sd)) == "selective"
+
+
+def open_incidents(sd: str | Path) -> list[dict[str, Any]]:  # the run's open incidents as the packet counts them: resolved locations and stale test failures left out
+    from superlite.orchestrator import ledger as incident_ledger  # lazy: only a hint round reads the log
+    root = Path(sd).resolve().parent
+    entries = incident_ledger.read_incidents(Path(sd) / "incidents.jsonl", root)
+    if not entries:
+        return []
+    try:
+        runs = [incident_ledger.norm_summary(r, root) for r in incident_ledger.run_summaries(Path(sd) / "test-summary.json")]
+    except (OSError, TypeError, ValueError, AttributeError):  # an unreadable summary means no runs
+        runs = []
+    return incident_ledger.open_entries(entries, runs)
+
+
+def _incident_reason(task: core_plan.Task, incidents: Iterable[dict[str, Any]]) -> str | None:  # `open incident F:L` for an open incident on one of TASK's files or naming TASK, else None
+    files = {_norm_path(f) for f in _paths(task)}
+    named = re.compile(rf"(?<![\w-]){re.escape(task.id)}(?!\w)")
+    hits = [e for e in incidents if _norm_path(e.get("file", "")) in files or named.search(str(e.get("context") or ""))]
+    if not hits:
+        return None
+    return f"open incident {hits[0].get('file')}:{hits[0].get('line')}" + (f" and {len(hits) - 1} more" if len(hits) > 1 else "")
+
+
+def review_reasons(plan: str | Path, tid: str, incidents: Iterable[dict[str, Any]] = (), selective: bool = False) -> list[str]:  # why TID is worth a package review; KeyError for a task the plan lacks. SELECTIVE (run config package_reviews selective): an open incident of INCIDENTS (open_incidents(sd)) is a reason, no one-task fallback
     pl = core_plan.Plan.load(str(plan))
     task = pl.by_id[tid]  # KeyError
     why = []
@@ -53,7 +80,10 @@ def review_reasons(plan: str | Path, tid: str) -> list[str]:  # why TID is worth
     hard = sorted({c for pkg, cases in core_plan.review_focus_cases(pl).items() if pkg in parts for c in cases} & set(RISK))
     if hard:
         why.append(f"Review Focus {', '.join(hard)}")
-    if not why and len(pl.tasks) == 1:  # fallback reason: a one-task plan has no package review of its own (#595)
+    inc = _incident_reason(task, incidents) if selective else None  # all: the package review covers it, as before
+    if inc:
+        why.append(inc)
+    if not why and len(pl.tasks) == 1 and not selective:  # fallback reason: a one-task plan has no package review of its own (#595); selective reviews no package
         why.append("only task")
     return why
 
@@ -235,11 +265,13 @@ def _hint_state(sd: str | Path, plan: str | Path) -> tuple[list[tuple[str, list[
     covered = {t for w in (fleet_store.load(sd).get("workers") or {}).values() for t in (w.get("review") or [])}
     commits = ledger_commits(sd / "progress.md")
     held_ids = nt.held_tasks(sd / "progress.md")
+    selective = selective_reviews(sd)
+    incidents = open_incidents(sd) if selective else []
     why = {}  # {task: reasons} for uncovered committed tasks, empty list when none
     for tid in commits:
         if tid not in pl.by_id or tid in covered:
             continue
-        r = review_reasons(plan, tid)
+        r = review_reasons(plan, tid, incidents, selective)
         if red_gap(sd, tid, pl.by_id[tid].owns):
             r.append("no red run")
         why[tid] = r
@@ -273,9 +305,11 @@ def held_hints(sd: str | Path, plan: str | Path) -> list[tuple[str, list[str], l
     return _hint_state(sd, plan)[1]
 
 
-def hint_lines(sd: str | Path, plan: str | Path, sl_path: str | Path, only: set[str] | None = None) -> list[str]:  # the `review:` lines for review_hints and held_hints; ONLY keeps those naming one of its tasks
+def hint_lines(sd: str | Path, plan: str | Path, sl_path: str | Path, only: set[str] | None = None, fleet: bool = True) -> list[str]:  # the `review:` lines for review_hints and held_hints; ONLY keeps those naming one of its tasks; FLEET False: the in-process form
     hints, held = review_hints(sd, plan), held_hints(sd, plan)
-    out = [f"review: {label} ({'; '.join(reasons)}); run {sl_path} fleet spawn --for-review {label} --plan {plan}" for label, reasons in hints if only is None or only & set(label.split())]
+    def act(label: str) -> str:
+        return f"run {sl_path} fleet spawn --for-review {label} --plan {plan}" if fleet else f"start one superlite:package-reviewer on {label}"
+    out = [f"review: {label} ({'; '.join(reasons)}); {act(label)}" for label, reasons in hints if only is None or only & set(label.split())]
     for tid, waiting, files in held:
         if only is None or tid in only:
             out.append(f"review: {tid} held until {', '.join(waiting)} {'commits' if len(waiting) == 1 else 'commit'} (shared {', '.join(files)})")

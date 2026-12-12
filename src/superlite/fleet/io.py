@@ -86,7 +86,7 @@ from superlite.fleet import layer as fleet_layer  # noqa: E402
 from superlite.fleet.labels import output_line  # noqa: E402
 from superlite.core.jsonfile import read_json, read_jsonl as _records, read_object, write_atomic  # noqa: E402 | a transcript's records; a report file is written whole
 from superlite.core.stores.fleet import own_stop, project_dir  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
-from superlite.workflow.hints import _FAIL_COUNT, _FIXED, _hint_state, _inline_proven, _inline_resolve, _norm_path, _own_red, _SUMMARY4, inline_red_gaps, _paths, _proven, _red_names_failure, _shared_files, _test_file, FAIL_COUNT, FAIL_WORD, held_hints, hint_lines, LEDGER_COMMIT, ledger_commits, red_gap, review_hints, review_reasons, RISK, share_group  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from superlite.workflow.hints import _FAIL_COUNT, _FIXED, _hint_state, _inline_proven, _inline_resolve, _norm_path, _own_red, _SUMMARY4, inline_red_gaps, _paths, _proven, _red_names_failure, _shared_files, _test_file, FAIL_COUNT, FAIL_WORD, held_hints, hint_lines, LEDGER_COMMIT, ledger_commits, open_incidents, red_gap, review_hints, review_reasons, RISK, selective_reviews, share_group  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from superlite.workflow.briefs import brief_outside, local_path, outside_error, TOOL_DIRS, WORKTREE_REST, worktree_sl  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from superlite.fleet.wire import SLOW_MSG, STALLED, STATUS_LINE, SETTLE_MS, DELIVERY_MS, TOOK_MS, now_ms, sleep, DEST_RE, named_destinations, RUN_ITEM, PATH_ITEM, steps_runs, claimed_files, CLAIMED_NOTE, task_message, _stops, stop_dir, latest_stop, machine_of, _on, pane_title, pane_label, waiting_bg, _prompt, _timed_out, delivery, _say_delivery, _deliver, _busy, took_brief, run_of  # noqa: E402,F401 | moved there (W3-B); flat callers keep these names
 
@@ -230,7 +230,9 @@ def review_brief(sd: str | Path, plan: str | Path, tasks: list[str], sl_path: st
     if package:
         why = f"Why: every committed task of package {package}"
     else:
-        why = "Why: " + "; ".join(f"{t}: {'; '.join(review_reasons(plan_p, t)) or 'asked for'}" for t in tasks)
+        selective = selective_reviews(sd)
+        incidents = open_incidents(sd) if selective else []
+        why = "Why: " + "; ".join(f"{t}: {'; '.join(review_reasons(plan_p, t, incidents, selective)) or 'asked for'}" for t in tasks)
     lines = [f"# Review: {ids}" + (f" (package {package})" if package else ""), "", f"SUPERLITE={superlite_root}", f"PLAN={plan_p}", f"Root: {root}",
              f"sl (type it literally in every command): {sl_path}"]
     wt = worktree_sl(root, superlite_root, files)

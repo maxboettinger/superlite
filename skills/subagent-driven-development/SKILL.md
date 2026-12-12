@@ -62,7 +62,7 @@ flowchart LR
   R1 & R2 --> X[fixes + regression tests] --> K[commit_task again]
 ```
 
-- Matching tasks get `superlite:package-reviewer` on commit; others one per package (last: per task). Fleet: `fleet spawn --for-review Tn` or `--package X`; `--for-dispatch` prints `review: Tn`.
+- Matching tasks get `superlite:package-reviewer` on commit; others one per package (last: per task; run config `package_reviews: selective`: none). Fleet: `fleet spawn --for-review Tn` or `--package X`; `--for-dispatch` prints `review: Tn`.
 - Brief: absolute `sl` path, commit or range, spec slice, `PLAN`, files, `incident hotspots`, adapter path. It reviews, fixes with tests, logs; no commits.
 
 ## Coordinator batching

@@ -1120,6 +1120,27 @@ def test_commit_task_dispatch_prints_review_for_one_task_plan(tmp_path):
     assert any(ln.startswith("review: T1 (only task); run ") for ln in r.stdout.splitlines()), r.stdout
 
 
+@pytest.mark.parametrize("config,want", [("default", None), ("pkg-selective", "review: T1 (Complexity 6); start one superlite:package-reviewer on T1")])
+def test_commit_task_dispatch_fleet_off_prints_review_only_under_selective(tmp_path, config, want):
+    from superlite.core import run_config
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_review_one_task(repo, "init", "-q")
+    git_review_one_task(repo, "config", "user.name", "Test")
+    git_review_one_task(repo, "config", "user.email", "test@example.com")
+    git_review_one_task(repo, "config", "commit.gpgsign", "false")
+    write(repo, "plan.md", TWO_REVIEW_ONE_TASK.replace("Complexity 2", "Complexity 6", 1))
+    write(repo, "README.md", "base\n")
+    git_review_one_task(repo, "add", "-A")
+    git_review_one_task(repo, "commit", "-q", "-m", "base")
+    write(repo, "src/a.py", "x = 1\n")
+    run_config.write_active(repo / ".superlite", run_config.resolve(config))  # the run's snapshot: no machine layer read
+    r = run_review_one_task("commit_task", "T1", "--plan", "plan.md", "--dispatch", cwd=repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    reviews = [ln for ln in r.stdout.splitlines() if ln.startswith("review: ")]
+    assert reviews == ([want] if want else []), r.stdout
+
+
 def test_only_task_is_a_fallback_reason(tmp_path):
     p = tmp_path / "plan.md"
     p.write_text(ONE.replace("Complexity 2", "Complexity 6"), encoding="utf-8")

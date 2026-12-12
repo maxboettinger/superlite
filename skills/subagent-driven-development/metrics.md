@@ -16,6 +16,9 @@ id; tool calls; timestamps), prices tokens from `config/models.json`, and maps a
 messages that name a `Tn`. Fields match `bench/taskmetrics.py`: task, kind, model, agent, agent_type, dispatches,
 start_s, end_s, duration_s, tokens, cost_usd, tool_calls, status, complete, rework_dispatches, rework_s, rework_cost,
 kind_miss_incidents, fix_notes, first_time_pass, done_s, start_lag_s, slack_s, on_critical_path.
+`--json --all --plan P` adds `critical_chain_s` and `critical_chain`: the longest dependency path over the plan's tasks by
+summed `duration_s` (gaps between tasks left out; a task without dependencies is a chain of its own; equal totals: the
+path met first in plan id order), `null` for a taskgraph that does not parse or a planned task without a duration.
 Works offline after the run; well under a second.
 
 ## `sl history write|read|derive|import`

@@ -245,6 +245,16 @@ def test_lead_brief_end_states_acceptance_and_tracker():
     assert "write no Jira change yourself" not in j and "main moves the issues" in j
 
 
+def test_lead_brief_names_selective_package_reviews_only_when_the_config_sets_it():
+    b = {"id": "B1", "topic": "t", "issues": [1], "files": ["a.py"]}
+    assert "Package reviews:" not in backlog_brief.lead_brief(b, CTX)
+    assert "Package reviews:" not in backlog_brief.lead_brief(b, {**CTX, "package_reviews": "all"})
+    t = backlog_brief.lead_brief(b, {**CTX, "package_reviews": "selective"})
+    assert backlog_brief.PKG_SELECTIVE in t and "Sol opinion pass and every checker run as always" in t
+    assert backlog_brief.PKG_SELECTIVE in backlog_brief.lead_brief({**b, "plan": "p.md"}, {**CTX, "package_reviews": "selective", "phase": "build", "plan": "p.md"})
+    assert "Package reviews:" not in backlog_brief.lead_brief(b, {**CTX, "package_reviews": "selective", "phase": "plan"})
+
+
 # --- backlog_brief_602 ----------------------------------------------------------------------------------------------
 
 B_BRIEF_602 = {"id": "B2", "topic": "leads", "issues": [188], "files": ["hooks/session-start", "scripts/x.py"],

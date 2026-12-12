@@ -1463,6 +1463,14 @@ def test_start_rewrites_a_stale_lead_brief(w, monkeypatch):
     assert findings.standing_note(w.wt / ".superlite") == [backlog_brief.NOTE_HEAD, f"    Reference: {w.ref}/github/other/docs/spec.md"]
 
 
+def test_write_brief_carries_the_package_review_mode_of_the_batch_config(w, monkeypatch):
+    monkeypatch.setattr(backlog_brief, "STANDING", {"owned": {}})
+    sd = w.tmp / "sd"; sd.mkdir()
+    for lead, want in (({"text": "default"}, False), ({"text": "default", "package_reviews": "selective"}, True)):
+        brief = backlog_run._write_brief(sd, {"repo": "o/r"}, {**B, "state": "planned"}, w.wt, "b1", {"lead": lead}, "single", ([], 0))
+        assert (backlog_brief.PKG_SELECTIVE in brief.read_text(encoding="utf-8")) is want
+
+
 # --- research_rule_1538 ---------------------------------------------------------------------------------------------
 # #1538: the research rule sits in four skill files.
 

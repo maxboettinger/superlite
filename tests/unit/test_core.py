@@ -3349,7 +3349,7 @@ def test_default_name_from_project_file(tmp_path):
 def test_unknown_name():
     with pytest.raises(rc.ConfigError) as e:
         rc.resolve("nope")
-    assert str(e.value) == "run config nope: not defined; known: default"
+    assert str(e.value) == "run config nope: not defined; known: default, pkg-selective"
 def test_overrides_change_id():
     a = rc.resolve()
     b = rc.resolve(overrides={"lead": {"model": "sonnet"}})
@@ -3379,11 +3379,11 @@ def test_bad_machine_file_active_falls_back(tmp_path, monkeypatch, capsys):
 def test_cli_show_and_error():
     run = lambda *a: subprocess.run([sys.executable, str(ENTRY), "run_config", *a], capture_output=True, text=True)
     r = run("show", "--config", "nope")
-    assert r.returncode == 2 and r.stderr.strip() == "error: run config nope: not defined; known: default"
+    assert r.returncode == 2 and r.stderr.strip() == "error: run config nope: not defined; known: default, pkg-selective"
     r = run("show")
     assert r.returncode == 0 and json.loads(r.stdout)["name"] == "default"
     r = run("list")
-    assert r.returncode == 0 and r.stdout.splitlines() == ["default builtin", "default: default"]
+    assert r.returncode == 0 and r.stdout.splitlines() == ["default builtin", "pkg-selective builtin", "default: default"]
 
 
 # --- run_config_idle_769
@@ -3394,6 +3394,21 @@ def test_idle_minutes_takes_null_or_0_to_1440(v):
 def test_idle_minutes_refuses_other_values(v):
     with pytest.raises(rc.ConfigError, match="lead.idle_minutes"):
         rc._lead("t", "x", {"idle_minutes": v})
+@pytest.mark.parametrize("v", ["all", "selective"])
+def test_package_reviews_takes_all_or_selective(v):
+    rc._lead("t", "x", {"package_reviews": v})
+    assert rc.package_reviews({"lead": {"package_reviews": v}}) == v
+@pytest.mark.parametrize("v", [None, "none", True, ["selective"]])
+def test_package_reviews_refuses_other_values(v):
+    with pytest.raises(rc.ConfigError, match="lead.package_reviews"):
+        rc._lead("t", "x", {"package_reviews": v})
+def test_default_leaves_package_reviews_out_and_pkg_selective_differs_in_it_alone():
+    from superlite.metrics import experiment
+    d = json.loads(rc.BUILTIN.read_text(encoding="utf-8"))
+    assert "package_reviews" not in d["configs"]["default"]["lead"] and "package_reviews" in d["_comment"]
+    default, sel = rc.resolve("default"), rc.resolve("pkg-selective")
+    assert rc.package_reviews(default) == "all" and rc.package_reviews(sel) == "selective"
+    assert experiment.config_diff(default, sel) == ["lead.package_reviews"] and experiment.SECTIONS is rc.SECTIONS
 def test_builtin_configs_leave_idle_minutes_out_so_config_ids_stay():
     d = json.loads(rc.BUILTIN.read_text(encoding="utf-8"))
     leads = [(c or {}).get("lead") or {} for c in (d.get("configs") or {}).values()]

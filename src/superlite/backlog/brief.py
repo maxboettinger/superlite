@@ -296,6 +296,9 @@ BUILD_ROLE = ("A planning lead wrote and linted the plan {plan}; you run it: dis
               "workers finish, ask main in .superlite/question.json and end with Status: NEEDS_DECISION; a plan that does not lint or a "
               "task that owns no files: Status: BLOCKED plan: <errors>.")
 BUILD_HEAD = "Build (build lead, plan {plan}): no superlite:brainstorming and no superlite:writing-plans; run "
+PKG_SELECTIVE = ("Package reviews: selective (run config lead.package_reviews, an experiment arm): start a package-reviewer only for "
+                 "the tasks a `review:` line names (seam, Complexity >= 5, Review Focus risk, open incident, no red run); the other tasks "
+                 "and packages get no package review. The final review, its Sol opinion pass and every checker run as always.")
 
 
 def step_text(x: dict[str, Any]) -> str:
@@ -440,6 +443,8 @@ def lead_brief(batch: dict[str, Any], ctx: dict[str, Any]) -> str:
         out.append(plan_head + PLAN_STOP.format(sl=sl))
     else:
         out.append((BUILD_HEAD.format(plan=ctx.get("plan", "")) if phase == "build" else head) + BUILD_TAIL)
+        if ctx.get("package_reviews") == "selective":
+            out.append(PKG_SELECTIVE)
     if phase == "plan":
         out.append(WAVE_WAIT.format(sl=sl))
         out.append(QUESTION_CAP)
