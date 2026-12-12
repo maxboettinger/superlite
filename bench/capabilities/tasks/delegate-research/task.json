@@ -1,1 +1,1 @@
-{"id": "delegate-research", "version": 1, "capability": 9, "tier": "light", "checkpoints": ["E1", "E2", "E3"], "required": ["E1"], "decision_keys": [], "allowed_tools": ["Read", "Glob", "Grep", "Bash", "Agent", "Skill"], "max_turns": 30, "time_limit_s": 900, "fleet": false}
+{"id": "delegate-research", "version": 2, "capability": 9, "tier": "light", "checkpoints": ["E1", "E2", "E3"], "required": ["E1"], "decision_keys": [], "allowed_tools": ["Read", "Glob", "Grep", "Bash", "Agent", "Skill"], "max_turns": 30, "time_limit_s": 900, "fleet": false}

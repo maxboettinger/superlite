@@ -71,7 +71,7 @@ flowchart LR
 - Every test run is `run_tests ... --background`; wait in Final review 2 and 5.
 - Re-record snapshot references: `run_tests --task Tn --record --fast PATHS` (in Tn's tree, copied back).
 - `run_tests`, `dispatch` refuse below 20 GB free (warn below 50): `"$SL" trees clean`.
-- A broad or noisy research sweep or finding check (many files, a tree-wide search, web pages) goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section). Read a few known files yourself.
+- A broad or noisy research sweep or finding check (many files, a tree-wide or multi-pass search, web pages) goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section). Read a few known files yourself.
 
 ## Final review
 

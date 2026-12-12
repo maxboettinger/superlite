@@ -653,7 +653,7 @@ def test_brainstorming_trim_keeps_the_rules():
     assert "as little ceremony as it allows" in BRAIN
     assert ("Fact reads are code, research reports you did not commission, docs, web pages, other projects' ADRs, tool sources "
             "and skills you do not follow: read a few known files yourself; a broad sweep (many files, a search across a tree, "
-            "web research) or a read with noisy output goes to the research agent.") in BRAIN
+            "web research, a search over many files that needs a second pass, Grep included) or a read with noisy output goes to the research agent.") in BRAIN
     assert ("Always read in main: the skills you follow, the AGENTS.md files, the notes their routing rows "
             "for this task lead to and your researchers' reports.") in BRAIN
     assert "more than 3" not in BRAIN  # #1948
