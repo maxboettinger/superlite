@@ -13,8 +13,10 @@ task (`Task Tn`, `Next: … Tn`, a batch's `Tasks`/`Batch` heading). A batch spl
 the final build is the latest by time; reviewers count neither as builds nor as rework. Output fields reuse the
 names of bench/taskmetrics.py: task, kind, model, tier_planned, agent, agent_model_used, dispatches, start_s, end_s, duration_s, tokens {in,out,cache_read,cache_write,...},
 cost_usd, tool_calls, status, complete, rework_dispatches, rework_s, rework_cost, kind_miss_incidents,
-fix_notes, first_time_pass, done_s, start_lag_s, slack_s, on_critical_path. Offline, stdlib only; one parse
-of each file, well under a second for a normal run.
+fix_notes, first_time_pass, done_s, start_lag_s, slack_s, on_critical_path. `--json --all` returns {coordinator, tasks,
+critical_chain_s, critical_chain}: the longest dependency path over the plan's tasks by summed duration_s (gaps between
+tasks left out; a task without dependencies is a chain of its own; equal totals: the path met first in plan id order),
+null with no plan, a taskgraph that does not parse or a planned task without a duration. Offline, stdlib only; one parse of each file, well under a second for a normal run.
 """
 from __future__ import annotations
 import argparse
@@ -663,6 +665,47 @@ def timing(rows: list[dict[str, Any]], plan: core_plan.Plan | None) -> None:
             r.update({"start_lag_s": None, "slack_s": None, "on_critical_path": None})
 
 
+def critical_chain(rows: list[dict[str, Any]], plan: core_plan.Plan | None) -> dict[str, Any]:
+    """{critical_chain_s, critical_chain}: one longest dependency path over the plan's tasks by summed duration_s and its task
+    ids in order; a task without dependencies (all of them in a plan without a taskgraph block) starts a chain of its own;
+    on equal totals the path met first in plan id order. Both None without a plan, for a taskgraph that does not parse and
+    when a planned task has no duration (a partial sum would understate the chain)."""
+    none: dict[str, Any] = {"critical_chain_s": None, "critical_chain": None}
+    if plan is None:
+        return none
+    from superlite.core import plan as core_plan
+    graph: dict[str, list[str]] = {}
+    if core_plan.find_taskgraph_blocks(plan):  # no block: no dependencies, every task its own chain
+        try:
+            graph = core_plan.parse_taskgraph(plan)
+        except Exception:  # noqa: BLE001 | a cycle or an unknown id: no chain rather than a wrong one
+            return none
+    seen = {r["task"]: r.get("duration_s") for r in rows}
+    dur = {t: float(v) for t, v in seen.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    order = sorted(plan.by_id, key=core_plan.nkey)
+    if any(t not in dur for t in order):
+        return none
+    deps = {t: sorted(graph.get(t, []), key=core_plan.nkey) for t in order}
+    best: dict[str, tuple[float, list[str]]] = {}  # task -> (longest total ending at it, its path)
+    while len(best) < len(order):  # parse_taskgraph refuses a cycle, so every round settles at least one task
+        settled = len(best)
+        for t in order:
+            if t in best or any(d not in best for d in deps[t]):
+                continue
+            prev: tuple[float, list[str]] = (0.0, [])
+            for d in deps[t]:
+                if round(best[d][0], 6) > round(prev[0], 6):  # strictly longer: the first of equal totals stays
+                    prev = best[d]
+            best[t] = (prev[0] + dur[t], [*prev[1], t])
+        if len(best) == settled:  # a dependency outside the plan: no chain rather than a wrong one
+            return none
+    top: tuple[float, list[str]] = (0.0, [])
+    for t in order:
+        if not top[1] or round(best[t][0], 6) > round(top[0], 6):
+            top = best[t]
+    return {"critical_chain_s": round(top[0], 1), "critical_chain": top[1]}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dir", default=None, help="the .superlite folder itself (not the project root; default: the state folder)")
@@ -686,7 +729,11 @@ def main(argv: list[str] | None = None) -> int:
         rows = [r for r in rows if r["task"] == a.task]
     co = coordinator_record(a.dir)
     if a.json:
-        print(json.dumps({"coordinator": co, "tasks": rows} if a.all else rows, indent=1))
+        if a.all:
+            from superlite.core import plan as core_plan
+            print(json.dumps({"coordinator": co, "tasks": rows, **critical_chain(rows, core_plan.Plan.load(a.plan) if a.plan else None)}, indent=1))
+        else:
+            print(json.dumps(rows, indent=1))
     else:
         if co:
             print(f"coordinator {co['turns']} turns ${co['cost_usd']:.3f} context median {co['context_median']} peak {co['context_peak']}"

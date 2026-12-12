@@ -217,6 +217,59 @@ def test_metrics_stop_before_launch_and_missing_file(tmp_path):
     cp = run(METRICS, "--dir", tmp_path, "--json", cwd=tmp_path)
     assert cp.out.strip() == "[]" and "no metrics.jsonl" in cp.err and ".superlite folder itself" in cp.err
 
+# --- critical_chain_s (#1964): one longest dependency path by summed duration_s, null on a gap ------------------------
+
+def _chain_plan(tmp_path, edges=(("T1", "T2"), ("T2", "T3"))):
+    from superlite.core import plan as core_plan
+    return core_plan.Plan.load(str(routing_plan(tmp_path, [task(f"T{i}", False, 1) for i in (1, 2, 3)], list(edges))))
+
+def test_critical_chain_sums_the_chain_and_is_null_when_a_middle_task_has_no_duration(tmp_path):
+    pl = _chain_plan(tmp_path)
+    rows = [{"task": "T1", "duration_s": 10.0}, {"task": "T2", "duration_s": None}, {"task": "T3", "duration_s": 30.0}]
+    none = {"critical_chain_s": None, "critical_chain": None}
+    assert metrics.critical_chain(rows, pl) == none
+    assert metrics.critical_chain([rows[0], rows[2]], pl) == none  # T2 never ran
+    rows[1]["duration_s"] = 20.0
+    assert metrics.critical_chain(rows, pl) == {"critical_chain_s": 60.0, "critical_chain": ["T1", "T2", "T3"]}
+    assert metrics.critical_chain(rows, None) == none
+
+def test_critical_chain_takes_one_path_with_a_stable_tie_break_and_null_without_a_graph(tmp_path):
+    pl = _chain_plan(tmp_path, (("T1", "T3"), ("T2", "T3")))
+    rows = [{"task": "T1", "duration_s": 10.0}, {"task": "T2", "duration_s": 10.0}, {"task": "T3", "duration_s": 5.0}]
+    assert metrics.critical_chain(rows, pl) == {"critical_chain_s": 15.0, "critical_chain": ["T1", "T3"]}
+    rows[1]["duration_s"] = 12.5
+    assert metrics.critical_chain(rows, pl) == {"critical_chain_s": 17.5, "critical_chain": ["T2", "T3"]}
+
+def test_critical_chain_counts_every_planned_task_and_is_null_only_on_a_gap_or_a_bad_graph(tmp_path):
+    from superlite.core import plan as core_plan
+    rows = [{"task": "T1", "duration_s": 10.0}, {"task": "T2", "duration_s": 25.0}, {"task": "T3", "duration_s": 5.0}]
+    loose = _chain_plan(tmp_path, ())  # a taskgraph block without edges: every task a one-task chain
+    assert metrics.critical_chain(rows, loose) == {"critical_chain_s": 25.0, "critical_chain": ["T2"]}
+    bare = tmp_path / "bare.md"  # no taskgraph block at all: the same
+    bare.write_text("# Plan\n**Goal:** x.\n\n" + "".join(task(f"T{i}", False, 1) for i in (1, 2, 3)), encoding="utf-8")
+    pl = core_plan.Plan.load(str(bare))
+    assert metrics.critical_chain(rows, pl) == {"critical_chain_s": 25.0, "critical_chain": ["T2"]}
+    assert metrics.critical_chain(rows[:2], pl)["critical_chain_s"] is None  # T3 is planned but never ran
+    cyc = core_plan.Plan.load(str(routing_plan(tmp_path, [task(f"T{i}", False, 1) for i in (1, 2, 3)], [("T1", "T2"), ("T2", "T1")], name="cyc.md")))  # parse_taskgraph refuses the cycle
+    assert metrics.critical_chain(rows, cyc) == {"critical_chain_s": None, "critical_chain": None}
+
+def test_metrics_json_all_plan_emits_critical_chain_and_keeps_the_task_rows(tmp_path):
+    p = routing_plan(tmp_path, [task(f"T{i}", False, 1) for i in (1, 2, 3)], [("T1", "T2"), ("T2", "T3")])
+    sl = tmp_path / ".superlite"
+    t0 = 1_700_000_000_000
+    def ran(tid, start, stop):
+        return [{"ev": "launch", "t": t0 + start, "agent_id": tid, "type": "superlite:implementer", "model": "sonnet", "desc": f"{tid} x"},
+                {"ev": "stop", "t": t0 + stop, "agent_id": tid, "type": "superlite:implementer", "transcript": "", "last": "Status: DONE"}]
+    jl(sl / "metrics.jsonl", ran("T1", 0, 10_000) + ran("T3", 30_000, 60_000))
+    out = json.loads(run(METRICS, "--dir", sl, "--json", "--all", "--plan", p, cwd=tmp_path).out)
+    assert out["critical_chain_s"] is None and out["critical_chain"] is None and [r["task"] for r in out["tasks"]] == ["T1", "T3"]
+    bare = json.loads(run(METRICS, "--dir", sl, "--json", "--plan", p, cwd=tmp_path).out)
+    assert isinstance(bare, list) and bare == out["tasks"] and "on_critical_path" in bare[0]
+    jl(sl / "metrics.jsonl", ran("T1", 0, 10_000) + ran("T2", 10_000, 30_000) + ran("T3", 30_000, 60_000))
+    out = json.loads(run(METRICS, "--dir", sl, "--json", "--all", "--plan", p, cwd=tmp_path).out)
+    assert (out["critical_chain_s"], out["critical_chain"]) == (60.0, ["T1", "T2", "T3"])
+    assert json.loads(run(METRICS, "--dir", sl, "--json", "--all", cwd=tmp_path).out)["critical_chain_s"] is None  # no plan
+
 def _main_transcript(path, turns, ctx=1000, text="x"):
     rows = []
     for i in range(turns):
