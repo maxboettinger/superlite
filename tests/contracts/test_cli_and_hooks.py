@@ -469,6 +469,36 @@ def _no_python(world: World) -> dict[str, str]:
     return {"PATH": str(nopy), "SUPERLITE_PYTHON": ""}
 
 
+def test_pretooluse_skips_only_the_two_legacy_web_calls():
+    legacy = {tool for group in HOOKS["PreToolUse"] for tool in group["matcher"].split("|")}
+    web = {"WebSearch", "WebFetch"}
+    assert web <= legacy
+    for tool in legacy:
+        assert len(commands_for("PreToolUse", tool, DISPATCH)) == (0 if tool in web else 1), tool
+
+
+@pytest.mark.parametrize("runtime", ["python", "missing", "crashed"])
+def test_direct_web_calls_pass_but_notebook_edits_stay_blocked(tmp_path, runtime):
+    world = World(tmp_path)
+    env = _no_python(world) if runtime == "missing" else {}
+    if runtime == "crashed":
+        broken = world.bin / "broken-python"
+        broken.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        broken.chmod(0o755)
+        env["SUPERLITE_PYTHON"] = str(broken)
+    researcher = {"agent_type": "superlite:researcher", "agent_id": "a1"}
+    silent = {"exit": 0, "stdout": "", "stderr": ""}
+    for tool in ("WebSearch", "WebFetch"):
+        call = {"tool_name": tool, "tool_input": {}}
+        assert _dispatch(world, ["dispatch", "PreToolUse"], call, env) == silent
+        for args in (["dispatch", "PreToolUse"], ["dispatch", "--only", "researcher-bash"]):
+            assert _dispatch(world, args, {**call, **researcher}, env) == silent
+    # A truncated payload still identifies the sensitive tool and the researcher.
+    raw = json.dumps({**researcher, "tool_name": "NotebookEdit"})[:-1]
+    r = world.run([BASH, str(ROOT / "hooks" / "dispatch"), "PreToolUse"], raw, env)
+    assert r["exit"] == 2 and "NotebookEdit is refused" in r["stderr"]
+
+
 def test_dispatch_without_python(tmp_path):
     """No Python 3.10+: a worker's PermissionRequest is still denied, a kill by name is still blocked, a researcher call
     fails closed, and the coordinator guard fails open after a guard-error incident."""
