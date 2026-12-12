@@ -416,17 +416,18 @@ def keep_review(sd: Path, wid: str, verdict: str, branch: str, reviewed: dict[st
 
 def final_reviews(sd: Path, since: float | None = None) -> list[dict[str, Any]]:
     """The kept verdicts from SINCE (epoch seconds) on that name their head, for run.json (#1970): {label, head, dirty, verdict, t, sol};
-    sol is the verdict of the Sol opinion pass on the same head, else None."""
-    sol: dict[str, str] = {}
+    sol is the verdict of the Sol opinion pass of the same round on the same head, else None."""
+    sol: dict[tuple[str, str], str] = {}
     for p in sorted((Path(sd) / "opinions").glob("review-*.json")):
         d = jsonfile.read_object(p)
         m = (d.get("members") or {}).get("sol") or {}
         if d.get("head") and m.get("status") == "ok":
-            sol[d["head"]] = m["verdict"]
+            sol[f"FR{d.get('round')}", d["head"]] = m["verdict"]
     found = {}  # a report collected twice counts once
     for o in _reviewer_stops(Path(sd) / FINAL_REVIEWS):
         if o.get("head") and o["t"] >= (since or 0) * 1000:
-            found[o["label"], o["head"]] = {**{k: o[k] for k in ("label", "head", "dirty", "verdict", "t")}, "sol": sol.get(o["head"])}
+            key = (o.get("label", ""), o["head"])
+            found[key] = {**{k: o.get(k) for k in ("label", "head", "dirty", "verdict", "t")}, "sol": sol.get(key)}
     return list(found.values())
 
 

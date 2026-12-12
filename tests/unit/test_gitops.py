@@ -2976,6 +2976,7 @@ def test_end_lists_each_final_review_with_its_head_in_the_manifest(repo):  # #19
         {**row, "t": t + 4000, "label": "FR3", "head": "c" * 40, "verdict": "APPROVED"})
     sol = {"status": "ok", "verdict": "APPROVED"}
     put(sd, "opinions/review-1.json", {"stage": "review", "head": "a" * 40, "round": 1, "members": {"sol": sol}})
+    put(sd, "opinions/review-3.json", {"stage": "review", "head": "a" * 40, "round": 4, "members": {"sol": {**sol, "verdict": "CHANGES_REQUESTED"}}})  # a later round on FR1's head
     put(sd, "opinions/review-2.json", {"stage": "review", "head": "c" * 40, "round": 3, "members": {"sol": {"status": "skipped", "verdict": ""}}})
     orchestrator.end(sd)
     info = json.loads(next((sd / "runs").glob("*/run.json")).read_text())

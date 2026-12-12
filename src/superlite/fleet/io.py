@@ -562,7 +562,7 @@ def _record_review(sd: Path, wid: str, label: str) -> None:
     try:
         w = fs.load(sd)["workers"].get(wid, {})
         if w.get("role") == "final-reviewer":
-            review_gap.record(sd, Path(sd).resolve().parent, label)  # the run checkout, never the reviewer's own worktree | spawn
+            review_gap.record(sd, state.project(sd).resolve(), label)  # the run checkout (a private folder: the launch repository), never the reviewer's own worktree | spawn
     except Exception as e:
         print(f"{wid}: reviewed commit not recorded: {e}", file=sys.stderr)
 

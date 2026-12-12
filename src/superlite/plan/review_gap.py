@@ -28,18 +28,18 @@ def record(sd: Path, root: Path, label: str = "") -> str | None:
     code, head = _git(root, "rev-parse", "HEAD")  # spawn
     if code != 0 or not head:
         return None
-    _, changes = _git(root, "status", "--porcelain", "--", ".", ":(exclude).superlite", ":(exclude,glob)docs/**/plans/**")  # `finish` commits the plan after the review | spawn
-    data = {"head": head, "root": str(root), "label": label, "t": int(time.time()), "dirty": bool(changes)}
+    code, changes = _git(root, "status", "--porcelain", "--", ".", ":(exclude).superlite", ":(exclude,glob)docs/**/plans/**")  # `finish` commits the plan after the review | spawn
+    data = {"head": head, "root": str(root), "label": label, "t": int(time.time()), "dirty": bool(changes) if code == 0 else None}
     (Path(sd) / RECORD).write_text(json.dumps(data) + "\n", encoding="utf-8")
     return head
 
 
 def reviewed(sd: Path, label: str) -> dict[str, Any] | None:
-    """{"label", "head", "dirty"} of the record when it is LABEL's, for that round's kept verdict (#1970); None otherwise."""
+    """{"label", "head", "dirty"} of the record when it is LABEL's, for that round's kept verdict (#1970); None otherwise. dirty is None when git status failed."""
     d = jsonfile.read_object(Path(sd) / RECORD)
     if not d.get("head") or d.get("label") != label:
         return None
-    return {"label": label, "head": d["head"], "dirty": bool(d.get("dirty"))}
+    return {"label": label, "head": d["head"], "dirty": d.get("dirty")}
 
 
 def round_of(sd: Path) -> int | None:
