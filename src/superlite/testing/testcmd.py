@@ -17,7 +17,7 @@ vitest is a dependency, jest-junit's reporter when jest-junit is), go.mod, Cargo
 `not_code` in (a) is a list of globs of paths that are not code (read by not_code_globs, returned as spec["not_code"]).
 `cwd` in (a) is the folder, relative to the project root (`.` is the root), that run_tests runs `setup` and the test command in (run_tests.run_folder checks it; unset: the `.maxapp` package folder, else the root); resolve returns it as written as spec["cwd"], `""` when unset, so `sl testcmd` prints it.
 `{only_testing}` expands (to `--only <Target>/<Suite>` pairs in a `maxapp test` command) to one shell-quoted -only-testing:<Target>/<Suite> per suite the test files declare (XCTest and Swift Testing); the target comes from Xcode target membership and Package.swift test targets, else the folder name; a path in no test target runs the unfiltered `test` command.
-Library: remote_at, is_remote_command, remote_test_file (the maxapp remote form of test_file for a maxapp remote test, #1147), remote_fetch (a shell command with `--fetch <path>` after its `maxapp remote` words, #1169), pytest_test_file (the `<test> {files}` that --write derives for a plain pytest command, #1302), remote_note, resolve, unfiltered_paths (the --fast paths resolve would widen to the unfiltered `test` command, so run_tests can skip them, #1119), file_slot_note (a {file} typo for {files} in a config's test or test_file, said once per process), propose, config_target, write_config, resolve_related, swift_types, swift_suites (comments and string contents blanked first by strip_swift), swift_target_map, owning_test_target, only_testing, is_test_path, propose_check (the check command from package.json scripts: typecheck and lint, else ci), select_affected (the test files a change touches, by changed file, name, related template, Swift module, test-map and mention; a shared-setup change selects everything), pytest_testpaths, task_command, verify_paths, unrunnable, parse_output (best-effort counts and failing names without JUnit), xcsift_summary (the `summary` object's int `passed_tests`, `failed_tests` and `skipped_tests` and the `failed_tests` entries of xcsift's JSON, when no raw xcodebuild lines were printed; summed over every summary block in the output, a block that counted tests keeps only errors with a line, #1076). Stdlib only.
+Library: remote_at, is_remote_command, remote_test_file (the maxapp remote form of test_file for a maxapp remote test, #1147), remote_fetch (a shell command with `--fetch <path>` after its `maxapp remote` words, #1169), pytest_test_file (the `<test> {files}` that --write derives for a plain pytest command, #1302), remote_note, resolve, unfiltered_paths (the --fast paths resolve would widen to the unfiltered `test` command, so run_tests can skip them, #1119), file_slot_note (a {file} or {test_file} typo for {files} in a config's test or test_file, said once per process), propose, config_target, write_config, resolve_related, swift_types, swift_suites (comments and string contents blanked first by strip_swift), swift_target_map, owning_test_target, only_testing, is_test_path, propose_check (the check command from package.json scripts: typecheck and lint, else ci), select_affected (the test files a change touches, by changed file, name, related template, Swift module, test-map and mention; a shared-setup change selects everything), pytest_testpaths, task_command, verify_paths, unrunnable, parse_output (best-effort counts and failing names without JUnit), xcsift_summary (the `summary` object's int `passed_tests`, `failed_tests` and `skipped_tests` and the `failed_tests` entries of xcsift's JSON, when no raw xcodebuild lines were printed; summed over every summary block in the output, a block that counted tests keeps only errors with a line, #1076). Stdlib only.
 """
 from __future__ import annotations
 
@@ -140,21 +140,23 @@ def seed_note(root: str | Path) -> str:  # one line when the main checkout's tes
     return ""
 
 
-_SAID_FILE: set[tuple[str, str, str, str]] = set()  # (root, origin, key, value) already noted in this process
+_SAID_FILE: set[tuple[str, str, str, str, str]] = set()  # (root, origin, key, value, slot) already noted in this process
 _SAID_CHECK: set[tuple[str, str, str, str]] = set()  # the same marks for a non-string "check"
-FILE_TYPO = re.compile(r"(?<!\$)\{file\}")  # {file} but not the shell's ${file}
+FILE_TYPO = re.compile(r"(?<!\$)\{(?:file|test_file)\}")  # {file} or {test_file}, not shell's ${file}/${test_file}
 
 
-def file_slot_note(cfg: dict[str, Any], origin: str, root: Path) -> None:  # one stderr note per config key that holds {file}
+def file_slot_note(cfg: dict[str, Any], origin: str, root: Path) -> None:  # one stderr note per config key and typo slot ({file} or {test_file})
+    resolved = str(Path(root).resolve())
     for key in ("test", "test_file"):
         value = cfg.get(key)
-        if not isinstance(value, str) or not FILE_TYPO.search(value):
+        if not isinstance(value, str):
             continue
-        mark = (str(Path(root).resolve()), origin, key, value)
-        if mark in _SAID_FILE:
-            continue
-        _SAID_FILE.add(mark)
-        print(f'testcmd: {origin}: "{key}" holds {{file}}; the placeholder for --fast paths is {{files}}', file=sys.stderr)
+        for slot in dict.fromkeys(m.group(0) for m in FILE_TYPO.finditer(value)):
+            mark = (resolved, origin, key, value, slot)
+            if mark in _SAID_FILE:
+                continue
+            _SAID_FILE.add(mark)
+            print(f'testcmd: {origin}: "{key}" holds {slot}; the placeholder for --fast paths is {{files}}', file=sys.stderr, flush=True)
 
 
 def config_source(root: Path) -> tuple[dict[str, Any] | None, str, str]:  # -> (config | None, source, origin): project file, main checkout's, user entry, detection
@@ -906,17 +908,42 @@ def write_config(root: Path, config: dict[str, Any], target: Path | None = None)
     return target
 
 
-def _has_pytest_files(root: Path) -> bool:
+PYTEST_FILE = re.compile(r"^(test_.*|.*_test)\.py$")
+PYTEST_ROOTS = ("tests", "test")  # conventional top-level test dirs checked ahead of the general walk (#2015)
+
+
+def _walk_has_pytest(base: Path, *, skip_top: set[str] | frozenset[str] = frozenset()) -> bool:
     seen = 0
-    for dp, dns, fns in os.walk(root):
-        dns[:] = [d for d in dns if d not in SKIP_DIRS]
+    first = True
+    for _dp, dns, fns in os.walk(base):
+        skip = SKIP_DIRS | skip_top if first else SKIP_DIRS
+        first = False
+        dns[:] = sorted(d for d in dns if d not in skip)
         for fn in fns:
             seen += 1
-            if re.match(r"^(test_.*|.*_test)\.py$", fn):
+            if PYTEST_FILE.match(fn):
                 return True
         if seen > WALK_LIMIT:
             break
     return False
+
+
+def _has_pytest_files(root: Path) -> bool:
+    root = Path(root)
+    try:
+        with os.scandir(root) as it:
+            entries = {e.name: e for e in it}
+    except OSError:
+        return False
+    scanned: set[str] = set()
+    for name in PYTEST_ROOTS:
+        entry = entries.get(name)
+        if entry is None or not entry.is_dir(follow_symlinks=False):
+            continue
+        scanned.add(name)
+        if _walk_has_pytest(Path(entry.path)):
+            return True
+    return _walk_has_pytest(root, skip_top=scanned)
 
 
 def tool_file() -> str | None:  # the marker file name `.<tool>`: key=value lines declaring a Swift project the build pool serves (#627), None when no ship tool is set
