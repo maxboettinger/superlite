@@ -32,7 +32,7 @@ rest. A stop record ends the wait in any Herdr state when it holds a status; one
 pane is UNKNOWN plus the last pane lines. A stop record whose transcript reads empty, or without the status its cut `last` line holds, is re-read for READ_MS (10 s), then reported UNKNOWN (transcript unread); the cut line is never the report. Its exit code is always 0. A report is written as `<id>.md` (the text) and `<id>.json` (`fleet_report.parse`);
 a one-turn worker (fixer, reviewer, research, layer) is stopped once its status is final.
 A turn that ends without a status (stop record, or a done/idle screen) is asked once per send for its report (`W1 T3 ASKED`, `asked` in fleet.json); the next miss is UNKNOWN; a stop whose last line is a sign-in error (`fleet_remote_account.signed_out_stop`) is BLOCKED-UI with the signed-out suffix and marks a local worker's account, never asked (#1108). Leads are never asked.
-A report with concerns adds ` concerns=N` to the wait line; a report with `Not run:` lines adds ` not_run=N` (a DONE becomes DONE_WITH_CONCERNS, an APPROVED partial; research and writer reports are exempt). A research DONE_WITH_CONCERNS without concerns gets a second line, `<wid> <label> DONE_WITH_CONCERNS without concerns: read <report .md>`. `send WID --brief FILE --full` asks a final-reviewer worker for a full review (exit 2 for another role or without --brief).
+A report with concerns adds ` concerns=N` to the wait line; a report with `Not run:` lines adds ` not_run=N` (a DONE becomes DONE_WITH_CONCERNS, an APPROVED partial; research and writer reports are exempt). A research DONE_WITH_CONCERNS without concerns gets a second line, `<wid> <label> DONE_WITH_CONCERNS without concerns: read <report .md>`. A local research or writer report with status DONE or DONE_WITH_CONCERNS whose declared `Output:` file (recorded on `send_brief` as `declared_output`; legacy records without it are skipped) is missing or escapes its allowed roots adds `missing_output` to the saved report json and wait result dict, appends ` missing_output=<path>` to the wait stdout line, and prints a plain-text warning on stderr naming the saved report once (#2002). `send WID --brief FILE --full` asks a final-reviewer worker for a full review (exit 2 for another role or without --brief).
 `send --brief` resends the brief once when Herdr reports agent_prompt_stalled; a second stall is the error.
 `send`, `send --brief` and `send --text` resend once after a stall, and after a slow Herdr reply ("timed out waiting for app response") unless the worker already shows `working`.
 A lead's stop records written by its own child sessions (a transcript outside the lead's worktree project folder) never count as the lead's stop.
@@ -508,7 +508,7 @@ def send(sd: str | Path, plan: str | Path, wid: str, tasks: list[str], sl_path: 
         with wire._on(w.get("machine")):
             wb.for_worker(w, hc).send(sd, wid, w, label, msg, sent, w.get("state") == "busy")
         pt.record_sent(sd, str(plan), tasks)  # the blocks as sent, for lint --stable (#1315)
-        wire._busy(sd, wid, label, sent)
+        wire._busy(sd, wid, label, sent, declared_output=None)
     wire.pane_label(sd, wid, wire.pane_title(sd, wid, label))
     print(f"{wid} {label} sent")
     _tel_dispatch(sd, wid, label, tasks)
@@ -536,6 +536,7 @@ def send_brief(sd: str | Path, wid: str, brief: str | Path, label: str = "", ful
             raise FileNotFoundError(str(brief))
         w = fs.load(sd)["workers"][wid]
         role = w.get("role") or "implementer"
+        declared = _declared_output_for_brief(path, w, sd) if role in ("research", "writer") else None
         msg = fleet_report.brief_message(role, str(path), full) if full else fleet_report.brief_message(role, str(path))
         msg = f"{preface} {msg}" if preface else msg
         sent = wire.now_ms()
@@ -549,7 +550,7 @@ def send_brief(sd: str | Path, wid: str, brief: str | Path, label: str = "", ful
             be.send(sd, wid, w, label, msg, sent, was_busy)
             if not be.took(sd, wid, w, sent):
                 raise hc.HerdrError("brief_not_taken", "brief not taken after one resend")
-        wire._busy(sd, wid, label, sent, str(path))
+        wire._busy(sd, wid, label, sent, str(path), declared_output=declared)
         wire.pane_label(sd, wid, wire.pane_title(sd, wid, label))
         print(f"{wid} {label} sent")
         _tel_dispatch(sd, wid, label)
@@ -691,6 +692,56 @@ def report_refusal(sd: str | Path, brief: str | Path, label: str, project: str |
     return None
 
 
+def _contained(path: Path, bases: Sequence[Path]) -> bool:
+    """True when PATH's resolved target lies at or inside at least one base in BASES."""
+    real = path.resolve()
+    for base in bases:
+        b = base.resolve()
+        if real == b or b in real.parents:
+            return True
+    return False
+
+
+def _worker_roots(sd: str | Path, w: dict[str, Any]) -> tuple[Path, Path]:
+    """(run_sd, project_root) for worker W, honoring cross-run state_dir and launch.cwd (#2002)."""
+    r = wire.run_of(w)
+    run_sd = r if r is not None and r.is_dir() else Path(sd)
+    cwd = (w.get("launch") or {}).get("cwd")
+    root = Path(cwd) if isinstance(cwd, str) and cwd and Path(cwd).is_dir() else Path(state.project(run_sd))
+    return run_sd, root
+
+
+def _declared_output_for_brief(brief: Path, w: dict[str, Any], sd: str | Path) -> str | None:
+    """Normalized absolute Output: path named by BRIEF (without dereferencing a final symlink) if contained in worker roots, else None (#2002)."""
+    try:
+        raw, bad = output_line(brief.read_text(encoding="utf-8"))
+        if bad or raw is None:
+            return None
+        run_sd, root = _worker_roots(sd, w)
+        out = Path(os.path.normpath(Path(raw) if os.path.isabs(raw) else root / raw))
+        return str(out) if _contained(out, (root, run_sd)) else None
+    except Exception:  # noqa: BLE001 | a resolution error never blocks send_brief
+        return None
+
+
+def _missing_output(sd: str | Path, w: dict[str, Any], status: str) -> str | None:
+    """Declared output path missing (or escaped outside allowed roots) for local research/writer DONE/DONE_WITH_CONCERNS; None otherwise (#2002)."""
+    role = w.get("role") or "implementer"
+    if role not in ("research", "writer") or status not in ("DONE", "DONE_WITH_CONCERNS") or w.get("machine"):
+        return None
+    declared = w.get("declared_output")
+    if not isinstance(declared, str) or not declared:
+        return None
+    try:
+        p = Path(declared)
+        run_sd, root = _worker_roots(sd, w)
+        if p.is_file() and _contained(p, (root, run_sd)):
+            return None
+    except Exception:  # noqa: BLE001 | a check error never hides or breaks report collection
+        return None
+    return declared
+
+
 def _output_line(brief: str | Path, root: str | Path, sd: str | Path, who: str) -> Path | None:  # the file on BRIEF's `Output:` line, absolute and inside root or sd, or None without the line
     text = Path(brief).read_text(encoding="utf-8")
     raw, bad = output_line(text)
@@ -700,11 +751,8 @@ def _output_line(brief: str | Path, root: str | Path, sd: str | Path, who: str) 
     if raw is None:
         return None
     out = Path(os.path.normpath(Path(raw) if os.path.isabs(raw) else Path(root) / raw))
-    real = out.resolve()
-    for base in (Path(root), Path(sd)):
-        b = base.resolve()
-        if real == b or b in real.parents:  # resolved containment only: a symlink cannot lead out
-            return real
+    if _contained(out, (Path(root), Path(sd))):  # resolved containment only: a symlink cannot lead out
+        return out.resolve()
     raise ValueError(f"{who} output {out} is outside {root} and {sd}")
 
 
@@ -1023,6 +1071,9 @@ def _result(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
     part = rep["status"] == "APPROVED" and (fleet_report.partial(text) or bool(unrun))
     if screen_why:
         extra["screen_why"] = screen_why
+    missing_out = _missing_output(sd, w, rep["status"])
+    if missing_out:
+        rep = {**rep, "missing_output": missing_out}
     before = _reds_before(jp, w)
     if before:
         extra["reds_before"] = before
@@ -1063,14 +1114,19 @@ def _finish(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
     nc = len(rep.get("concerns") or [])
     qp = Path(w["lead_sd"]) / "question.json" if w.get("role") == "lead" and rep["status"] == "NEEDS_DECISION" and w.get("lead_sd") else None
     question = str(qp.resolve()) if qp is not None and qp.is_file() else None
-    print(f"{wid} {label} {rep['status']} findings={n}" + (f" concerns={nc}" if nc else "") + (f" not_run={len(unrun)}" if unrun else "") + (" partial" if part else "") + f" {jp}" + (" (screen)" if source == "screen" else "") + (f" ({screen_why})" if screen_why else "") + (" (turn ended without a report)" if tail is not None else "") + (" (transcript unread)" if cut is not None else "") + (f" question={question}" if question else ""))
-    if w.get("role") == "research" and rep["status"] == "DONE_WITH_CONCERNS" and nc == 0 and not unrun:
+    missing_out = rep.get("missing_output")
+    print(f"{wid} {label} {rep['status']} findings={n}" + (f" concerns={nc}" if nc else "") + (f" not_run={len(unrun)}" if unrun else "") + (" partial" if part else "") + f" {jp}" + (" (screen)" if source == "screen" else "") + (f" ({screen_why})" if screen_why else "") + (" (turn ended without a report)" if tail is not None else "") + (" (transcript unread)" if cut is not None else "") + (f" question={question}" if question else "") + (f" missing_output={missing_out}" if missing_out else ""))
+    no_concerns_note = w.get("role") == "research" and rep["status"] == "DONE_WITH_CONCERNS" and nc == 0 and not unrun
+    if no_concerns_note:
         print(f"{wid} {label} DONE_WITH_CONCERNS without concerns: read {mp}")
+    if missing_out:
+        recovery = "" if no_concerns_note else f"; answer saved in {mp}"
+        print(f"{wid} {label} warning: declared output missing{recovery}", file=sys.stderr)
     _tel_finish(sd, wid, w, rep, label)
     _ready(sd, wid, label)
     wire.pane_label(sd, wid, wire.pane_title(sd, wid, label, "reported, waiting for coordinator"))  # before the worker may be stopped
     _release(sd, wid, w, rep)
-    return {"id": wid, "task": label, "status": rep["status"], "report": str(jp), "source": source, "findings": n, "role": w.get("role") or "implementer", **({"partial": True} if part else {}), **({"question": question} if question else {})}
+    return {"id": wid, "task": label, "status": rep["status"], "report": str(jp), "source": source, "findings": n, "role": w.get("role") or "implementer", **({"partial": True} if part else {}), **({"question": question} if question else {}), **({"missing_output": missing_out} if missing_out else {})}
 
 
 def _refuse(msg: str) -> int:

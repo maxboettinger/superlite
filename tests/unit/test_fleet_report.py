@@ -1098,3 +1098,122 @@ def test_spawn_passes_project_to_usage_note(world, monkeypatch):
     argv = _argv(world)
     assert argv[argv.index("--append-system-prompt") + 1] == "NOTE-1021"
     assert seen == [(["xcode"], seen[0][1])] and Path(seen[0][1]).resolve() == Path(world.proj).resolve()
+
+
+# --- fleet_report_paths_2001 ----------------------------------------------------------------------------------------
+# #2001: keep quoted file contents and ambiguous prose out of changed paths in text and JSON reports.
+
+@pytest.mark.parametrize("line,want", [
+    ("- CHANGELOG.md: added `Unreleased: cart totals`", ["CHANGELOG.md"]),
+    ("- **CHANGELOG.md:** added `Unreleased: cart totals`", ["CHANGELOG.md"]),
+    ("- **docs/my guide.md**: updated `foo`", ["docs/my guide.md"]),
+    ("- `docs/my guide.md` (deleted)", ["docs/my guide.md"]),
+    ('- "docs/my guide.md": updated `foo`', ["docs/my guide.md"]),
+    ("- 'docs/it's here.md': updated 'bar'", ["docs/it's here.md"]),
+    ("- ``docs/a`b.md``: fixed", ["docs/a`b.md"]),
+    ("- Makefile: update build targets", ["Makefile"]),
+    ("- makefile: update build targets", ["makefile"]),
+    ("- sl.1: update man page", ["sl.1"]),
+    ("- gradlew (deleted)", ["gradlew"]),
+    ("- docs/my guide.md", ["docs/my guide.md"]),
+    ("- docs/v1.2 guide.md", ["docs/v1.2 guide.md"]),
+    ("- docs/User Guides/setup.md", ["docs/User Guides/setup.md"]),
+    ("- src/a.py updated docs/b.md", ["src/a.py"]),
+    ('- "docs/My Big Guides/setup.md"', ["docs/My Big Guides/setup.md"]),
+    ("- `./Release Notes`", ["./Release Notes"]),
+])
+def test_text_files_preserves_valid_paths_2001(line, want):
+    r = fleet_report.parse(f"Status: DONE\nFiles changed:\n{line}\n")
+    assert r["files"] == want and "unverified_files" not in r
+
+
+def test_text_inline_commas_quotes_and_delimiters_2001():
+    r1 = fleet_report.parse("Status: DONE\nFiles changed: docs/it's here.md, docs/it's gone.md\n")
+    assert r1["files"] == ["docs/it's here.md", "docs/it's gone.md"] and "unverified_files" not in r1
+    r2 = fleet_report.parse("Status: DONE\nFiles changed:`a,b.py`, c.py\n")
+    assert r2["files"] == ["a,b.py", "c.py"] and "unverified_files" not in r2
+    r3 = fleet_report.parse("Status: DONE\nFiles changed: src/a.py (added foo, bar), src/b.py\n")
+    assert r3["files"] == ["src/a.py", "src/b.py"] and "unverified_files" not in r3
+
+
+@pytest.mark.parametrize("line", [
+    "- Unreleased: cart totals",
+    "- License: MIT",
+    "- docs/my guide.md updated X",
+    "- docs/My Big Guides/setup.md",
+    "- bin/sl updated docs/b.md",
+    "- bin/sl bumped to v1.2",
+    "- 2.0 migration done",
+    "- updated README.md",
+    "- Updated docs/a.py",
+    "- `Bumped to 2.0`",
+])
+def test_text_ambiguous_prose_flagged_not_verified_2001(line):
+    r = fleet_report.parse(f"Status: DONE\nFiles changed:\n{line}\n")
+    assert r["files"] == [] and r["unverified_files"] == [line[2:]]
+
+
+def test_json_prose_flagged_and_authoritative_no_fallback_2001():
+    body = {**GOOD, "files": ["Unreleased: cart totals"]}
+    r = fleet_report.parse("Status: DONE\nFiles changed:\n- CHANGELOG.md\n" + block(body))
+    assert r["valid"] is True and r["files"] == [] and r["unverified_files"] == ["Unreleased: cart totals"]
+    assert r["tests"] == "3 passed" and r["summary"] == "ok"
+
+
+@pytest.mark.parametrize("bad", [
+    "`Unreleased: cart totals`",
+    "`no files changed`",
+    "Updated docs/a.py: fixed",
+    "please review docs/a.py before merging",
+    "no files changed",
+])
+def test_json_rejects_and_flags_prose_entries_2001(bad):
+    r = fleet_report.parse("Status: DONE\n" + block({**GOOD, "files": [bad]}))
+    assert r["valid"] is True and r["files"] == [] and r["unverified_files"] == [bad]
+
+
+def test_json_preserves_valid_paths_spaces_quotes_deleted_and_strips_descriptions_2001():
+    entries = [
+        "CHANGELOG.md: added `Unreleased: cart totals`",
+        "bin/sl - see docs/b.md",
+        "src/a.py - see docs/b.md",
+        "`src/b.py`: added `foo`",
+        "docs/part - two.md",
+        "docs/2024 - release notes.md",
+        "docs/a - b/c.md",
+        "docs/Release v1.2 notes.md",
+        "docs/v1.2 - notes.md",
+        "docs/tool guide.1",
+        "docs/report (1).md",
+        "docs/it's here.md",
+        'docs/say "hi".md',
+        "docs/a`b.md",
+        "VERSION",
+        "`./Release Notes`",
+        "src/deleted.py (deleted)",
+        "Makefile (deleted)",
+        "docs/part - two.md",  # duplicate dropped
+    ]
+    r = fleet_report.parse("Status: DONE\n" + block({**GOOD, "files": entries}))
+    assert r["valid"] is True and "unverified_files" not in r
+    assert r["files"] == [
+        "CHANGELOG.md", "bin/sl", "src/a.py", "src/b.py",
+        "docs/part - two.md", "docs/2024 - release notes.md", "docs/a - b/c.md",
+        "docs/Release v1.2 notes.md", "docs/v1.2 - notes.md", "docs/tool guide.1",
+        "docs/report (1).md", "docs/it's here.md", 'docs/say "hi".md', "docs/a`b.md",
+        "VERSION", "./Release Notes", "src/deleted.py", "Makefile",
+    ]
+
+
+def test_json_mixed_valid_and_prose_persists_through_result_2001(fleet_io_world):
+    text = "Status: DONE\n" + block({**GOOD, "files": ["CHANGELOG.md", "Unreleased: cart totals"]})
+    (rep, _, _), jp = run(fleet_io_world, {"role": "implementer"}, text, source="transcript", label="T1")
+    saved = json.loads(jp.read_text())
+    assert rep["files"] == ["CHANGELOG.md"] and rep["unverified_files"] == ["Unreleased: cart totals"]
+    assert saved["files"] == ["CHANGELOG.md"] and saved["unverified_files"] == ["Unreleased: cart totals"]
+
+
+def test_json_wrong_files_type_invalidates_block_2001():
+    for bad in ("CHANGELOG.md", [123]):
+        r = fleet_report.parse("Status: DONE\n" + block({**GOOD, "files": bad}))
+        assert r["valid"] is False and r["status"] == "DONE"

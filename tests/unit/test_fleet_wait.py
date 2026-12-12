@@ -1848,3 +1848,189 @@ def test_bg_command_failure_gives_none(monkeypatch):
         raise fleet_waits.hc.HerdrError("pane_not_found", "no pane")
     monkeypatch.setattr(fleet_waits.hc, "call", boom)
     assert fleet_waits.bg_command("p1") is None
+
+
+# --- fleet_wait_missing_output_2002 ---------------------------------------------------------------------------------
+# #2002: flag a missing declared output for research and writer workers on DONE and DONE_WITH_CONCERNS.
+
+def _make_worker_2002(world, role, wid="W1", cwd=None):
+    p = world.sd / "fleet.json"
+    d = json.loads(p.read_text())
+    d["workers"][wid]["role"] = role
+    d["workers"][wid]["one_turn"] = True
+    if cwd is not None:
+        d["workers"][wid].setdefault("launch", {})["cwd"] = str(cwd)
+    p.write_text(json.dumps(d))
+
+
+def _send_and_finish_2002(world, role, brief_text, reply_text, label="R1", create=None, after_send=None, wid="W1"):
+    _make_worker_2002(world, role, wid=wid)
+    brief = world.sd / "briefs" / f"{label}.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text(brief_text, encoding="utf-8")
+    io.send_brief(world.sd, wid, brief, label=label)
+    if after_send is not None:
+        after_send(brief)
+    if create is not None:
+        create()
+    w = json.loads((world.sd / "fleet.json").read_text())["workers"][wid]
+    res = io._finish(world.sd, wid, w, reply_text, "transcript")
+    jp = world.sd / "fleet" / "reports" / f"{label}.json"
+    mp = world.sd / "fleet" / "reports" / f"{label}.md"
+    return res, json.loads(jp.read_text()), mp
+
+
+@pytest.mark.parametrize("role", ["research", "writer"])
+@pytest.mark.parametrize("status", ["DONE", "DONE_WITH_CONCERNS"])
+def test_missing_declared_output_warns_human_and_machine_2002(fleet_io_world, capsys, role, status):
+    expected = fleet_io_world.proj / "notes" / f"{role}-{status}.md"
+    reply = (
+        f"Answer body preserved for recovery.\nStatus: {status}\n"
+        f"```json\n{json.dumps({'status': status, 'files': [], 'tests': '', 'concerns': ['c1'] if status == 'DONE_WITH_CONCERNS' else [], 'summary': 'answered inline', 'findings': []})}\n```\n"
+    )
+    res, saved, mp = _send_and_finish_2002(fleet_io_world, role, f"Write answer.\nOutput: notes/{role}-{status}.md\n", reply, label=f"{role[:1]}{status[:1]}")
+    cap = capsys.readouterr()
+    assert res["status"] == status and saved["status"] == status
+    assert res["missing_output"] == str(expected) and saved["missing_output"] == str(expected)
+    assert f" missing_output={expected}" in cap.out
+    assert f"warning: declared output missing; answer saved in {mp}" in cap.err
+    assert "Answer body preserved for recovery." in mp.read_text() and saved["summary"] == "answered inline"
+
+
+def test_research_done_with_concerns_no_concerns_prints_recovery_path_once_2002(fleet_io_world, capsys):
+    expected = fleet_io_world.proj / "notes" / "missing.md"
+    reply = "Inline answer.\nStatus: DONE_WITH_CONCERNS\n"
+    res, saved, mp = _send_and_finish_2002(fleet_io_world, "research", "Look.\nOutput: notes/missing.md\n", reply, label="R2")
+    cap = capsys.readouterr()
+    assert res["missing_output"] == str(expected) and saved["missing_output"] == str(expected)
+    assert f"DONE_WITH_CONCERNS without concerns: read {mp}" in cap.out
+    assert "warning: declared output missing\n" in cap.err
+    assert str(mp) not in cap.err
+
+
+@pytest.mark.parametrize("role", ["research", "writer"])
+@pytest.mark.parametrize("content", ["real content\n", ""])
+def test_present_output_does_not_warn_2002(fleet_io_world, capsys, role, content):
+    out = fleet_io_world.proj / "notes" / "present.md"
+
+    def make():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(content, encoding="utf-8")
+
+    res, saved, _ = _send_and_finish_2002(fleet_io_world, role, "Write.\nOutput: notes/present.md\n", "Status: DONE\n", label="R3", create=make)
+    cap = capsys.readouterr()
+    assert "missing_output" not in res and "missing_output" not in saved
+    assert "missing_output=" not in cap.out and "declared output missing" not in cap.err
+
+
+def test_research_without_output_does_not_warn_2002(fleet_io_world, capsys):
+    res, saved, _ = _send_and_finish_2002(fleet_io_world, "research", "Just investigate.\n", "Status: DONE\n", label="R4")
+    cap = capsys.readouterr()
+    assert "missing_output" not in res and "missing_output" not in saved
+    assert "missing_output=" not in cap.out and "declared output missing" not in cap.err
+
+
+def test_legacy_record_without_declared_output_skips_warning_2002(fleet_io_world, capsys):
+    brief = fleet_io_world.sd / "briefs" / "legacy.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Write.\nOutput: notes/never-created.md\n", encoding="utf-8")
+    _make_worker_2002(fleet_io_world, "research")
+    w = json.loads((fleet_io_world.sd / "fleet.json").read_text())["workers"]["W1"]
+    w.update({"task": "R5", "brief": str(brief), "launch": {"argv": ["--allowedTools", f"Edit(/{fleet_io_world.proj}/notes/never-created.md)"]}})
+    w.pop("declared_output", None)
+    res = io._finish(fleet_io_world.sd, "W1", w, "Status: DONE\n", "transcript")
+    saved = json.loads((fleet_io_world.sd / "fleet" / "reports" / "R5.json").read_text())
+    cap = capsys.readouterr()
+    assert "missing_output" not in res and "missing_output" not in saved
+    assert "missing_output=" not in cap.out and "declared output missing" not in cap.err
+
+
+@pytest.mark.parametrize("status", ["BLOCKED", "NEEDS_CONTEXT", "UNKNOWN"])
+def test_non_success_statuses_do_not_warn_2002(fleet_io_world, capsys, status):
+    text = f"Status: {status}\n" if status != "UNKNOWN" else "no status here\n"
+    res, saved, _ = _send_and_finish_2002(fleet_io_world, "research", "Look.\nOutput: notes/gone.md\n", text, label="R6")
+    cap = capsys.readouterr()
+    assert "missing_output" not in res and "missing_output" not in saved
+    assert "missing_output=" not in cap.out and "declared output missing" not in cap.err
+
+
+def test_directory_broken_symlink_deleted_symlink_and_escaped_symlink_warn_2002(fleet_io_world, tmp_path, capsys):
+    # Directory at declared path
+    d = fleet_io_world.proj / "notes" / "as_dir.md"
+    d.mkdir(parents=True)
+    res, saved, _ = _send_and_finish_2002(fleet_io_world, "writer", "Output: notes/as_dir.md\n", "Status: DONE\n", label="Wdir")
+    assert res["missing_output"] == str(d) and saved["missing_output"] == str(d)
+    capsys.readouterr()
+
+    # Broken symlink at declared path
+    broken = fleet_io_world.proj / "notes" / "broken.md"
+    broken.symlink_to(fleet_io_world.proj / "notes" / "no-such-target.md")
+    res, saved, _ = _send_and_finish_2002(fleet_io_world, "writer", "Output: notes/broken.md\n", "Status: DONE\n", label="Wbrk")
+    assert res["missing_output"] == str(broken) and saved["missing_output"] == str(broken)
+    capsys.readouterr()
+
+    # Deleted symlink whose target still exists
+    target = fleet_io_world.proj / "notes" / "real.md"
+    target.write_text("still here\n")
+    link = fleet_io_world.proj / "notes" / "latest.md"
+    link.symlink_to(target)
+    res, saved, _ = _send_and_finish_2002(fleet_io_world, "writer", "Output: notes/latest.md\n", "Status: DONE\n", label="Wdel", after_send=lambda _: link.unlink())
+    assert res["missing_output"] == str(link) and saved["missing_output"] == str(link)
+    capsys.readouterr()
+
+    # Symlink retargeted outside allowed roots after dispatch
+    outside = tmp_path / "outside.md"
+    outside.write_text("escape\n")
+    link2 = fleet_io_world.proj / "notes" / "escape.md"
+    link2.symlink_to(target)
+
+    def retarget(_):
+        link2.unlink()
+        link2.symlink_to(outside)
+
+    res, saved, _ = _send_and_finish_2002(fleet_io_world, "writer", "Output: notes/escape.md\n", "Status: DONE\n", label="Wesc", after_send=retarget)
+    assert res["missing_output"] == str(link2) and saved["missing_output"] == str(link2)
+
+
+def test_brief_deleted_after_send_still_checks_frozen_declaration_2002(fleet_io_world, capsys):
+    expected = fleet_io_world.proj / "notes" / "frozen.md"
+    res, saved, _ = _send_and_finish_2002(fleet_io_world, "research", "Output: notes/frozen.md\n", "Status: DONE\n", label="Rfroz", after_send=lambda b: b.unlink())
+    assert res["missing_output"] == str(expected) and saved["missing_output"] == str(expected)
+
+
+def test_busy_keep_preserves_and_explicit_none_clears_declared_output_2002(fleet_io_world):
+    _make_worker_2002(fleet_io_world, "research")
+    fleet_wire._busy(fleet_io_world.sd, "W1", "R1", 1000, "/b.md", declared_output="/tmp/a.md")
+    assert json.loads((fleet_io_world.sd / "fleet.json").read_text())["workers"]["W1"]["declared_output"] == "/tmp/a.md"
+    # Restore omits declared_output -> preserved
+    fleet_wire._busy(fleet_io_world.sd, "W1", "R1", 2000, "/b.md")
+    assert json.loads((fleet_io_world.sd / "fleet.json").read_text())["workers"]["W1"]["declared_output"] == "/tmp/a.md"
+    # Task-ID send passes explicit None -> cleared
+    fleet_wire._busy(fleet_io_world.sd, "W1", "T1", 3000, None, declared_output=None)
+    assert json.loads((fleet_io_world.sd / "fleet.json").read_text())["workers"]["W1"]["declared_output"] is None
+
+
+def test_other_role_and_remote_worker_do_not_warn_2002(fleet_io_world, capsys):
+    w_imp = {**json.loads((fleet_io_world.sd / "fleet.json").read_text())["workers"]["W1"], "role": "implementer", "task": "T9", "declared_output": str(fleet_io_world.proj / "notes/x.md")}
+    r1 = io._finish(fleet_io_world.sd, "W1", w_imp, "Status: DONE\n", "transcript")
+    w_rem = {**w_imp, "role": "research", "machine": "m1", "task": "R9"}
+    r2 = io._finish(fleet_io_world.sd, "W1", w_rem, "Status: DONE\n", "transcript")
+    cap = capsys.readouterr()
+    assert "missing_output" not in r1 and "missing_output" not in r2
+    assert "declared output missing" not in cap.err
+
+
+def test_worktree_launch_cwd_present_output_does_not_warn_2002(fleet_io_world, tmp_path, capsys):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    _make_worker_2002(fleet_io_world, "writer", cwd=wt)
+    brief = fleet_io_world.sd / "briefs" / "wt.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Output: docs/out.md\n", encoding="utf-8")
+    io.send_brief(fleet_io_world.sd, "W1", brief, label="Wwt")
+    out = wt / "docs" / "out.md"
+    out.parent.mkdir(parents=True)
+    out.write_text("ok\n")
+    w = json.loads((fleet_io_world.sd / "fleet.json").read_text())["workers"]["W1"]
+    res = io._finish(fleet_io_world.sd, "W1", w, "Status: DONE\n", "transcript")
+    assert "missing_output" not in res and "declared output missing" not in capsys.readouterr().err

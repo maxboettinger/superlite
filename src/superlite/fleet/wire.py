@@ -288,13 +288,19 @@ def _deliver(sd: str | Path, wid: str, label: str, name: str, msg: str, sent: in
             raise
 
 
-def _busy(sd: str | Path, wid: str, label: str, sent: int, brief: str | None = None) -> None:  # worker busy on LABEL since SENT, in the pool too (a worker the pool lacks is fine); BRIEF is remembered for a respawn
+_KEEP: object = object()  # sentinel: omit declared_output on restore to keep the worker's existing value (#2002)
+
+
+def _busy(sd: str | Path, wid: str, label: str, sent: int, brief: str | None = None, declared_output: object = _KEEP) -> None:  # worker busy on LABEL since SENT, in the pool too (a worker the pool lacks is fine); BRIEF is remembered for a respawn
     pp = Path(sd) / "pool.json"
     with fs.locked(sd):  # serialise the fleet.json and pool.json read-change-save
         data = fs.load(sd)
         if wid not in data["workers"]:
             raise KeyError(wid)
-        data["workers"][wid].update({"state": "busy", "task": label, "sent": sent, "brief": brief})
+        upd: dict[str, Any] = {"state": "busy", "task": label, "sent": sent, "brief": brief}
+        if declared_output is not _KEEP:
+            upd["declared_output"] = declared_output
+        data["workers"][wid].update(upd)
         data["workers"][wid].pop("pending", None)  # the send landed (#1293)
         fs.save(sd, data)
         if pp.exists():
