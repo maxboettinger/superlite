@@ -1794,7 +1794,7 @@ SDD_PINNED = (
     "  G[all tasks reviewed + committed] --> ST[run_tests --full, wait]\n  ST --> PK[packet from its summary]\n",
     "- Every test run is `run_tests ... --background`; wait in Final review 2 and 5.",
     "run_tests --fast PATHS --task Tn --background", "--also F --ruling \"...\"", "trees clean", "zsh",
-    "Read <abs>/.superlite/prime.md", "reply READY", "never paste", "**Wave0:** none", "/scripts/sl", "\"$SL\" fleet on",
+    "Read <abs>/.superlite/prime.md", "then do this task:", "never paste", "**Wave0:** none", "/scripts/sl", "\"$SL\" fleet on",
     "before the first dispatch", "`fleet.md`", "in-process",
     "report BLOCKED", "never in-process",
     "Fleet mode (user asks): `\"$SL\" fleet on` before the first dispatch, then `fleet.md`: every role a worker, never in-process; missing or BLOCKED: report BLOCKED.",
@@ -3412,7 +3412,7 @@ def test_sync_fills_in_process_baseline(tmp_path, end_k, expect):
     assert ag["baseline_k"] == 49.0 and ag["context_k"] == end_k and assign.eligibility(ag, 20.0, None, 2.0) == expect
 
 
-@pytest.mark.parametrize("kw,first_text,expect", [({"baseline_k": 30.0}, "READY", 30.0), ({}, "DONE", None)])
+@pytest.mark.parametrize("kw,first_text,expect", [({"baseline_k": 30.0}, "READY", 30.0), ({}, "DONE", 49.0)])  # #1962: no READY turn, first context + prime (none here)
 def test_sync_keeps_existing_baseline_or_fallback(tmp_path, kw, first_text, expect):
     sd = tmp_path / ".superlite"
     ip_stop(sd, ready_transcript(tmp_path / "agent-a1.jsonl", first_text=first_text))

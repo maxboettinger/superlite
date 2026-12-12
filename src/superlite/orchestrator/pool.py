@@ -9,7 +9,8 @@ Each subcommand writes atomically and prints one line; an unknown agent exits 2 
 `sync` fills per agent `context_k` (the transcript's last assistant message: input + cache read +
 cache write tokens, in thousands), `idle_min` (from its latest stop in metrics.jsonl) and clears `busy`
 when that stop is newer than `busy_since`. A missing or unreadable transcript keeps the old context_k.
-For an in-process agent (not Herdr) `sync` also sets `baseline_k` once: the context of its first assistant text when it starts with READY.
+For an in-process agent (not Herdr) `sync` also sets `baseline_k` once: the context of its first assistant text when it starts with READY;
+without a READY turn (the prime path and the first task in one message, #1962) its first assistant record's context plus the prime's size.
 `add` records `session` (the session id), so a later session can tell an in-process agent that is gone.
 `prune` drops agents that no longer exist and prints one `removed ID (reason)` line per agent, a `kept ID (reason)`
 line for one it cannot judge, then a summary: a fleet worker is gone when fleet.json says stopped or Herdr no longer
@@ -263,6 +264,23 @@ def ready_k(transcript: str | Path) -> float | None:
     return None
 
 
+def first_k(transcript: str | Path) -> float | None:
+    """Context in thousands of the agent's first assistant record that carries usage, else None (also for a missing file)."""
+    try:
+        lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        msg = e.get("message") if isinstance(e, dict) and e.get("type") == "assistant" else None
+        if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+            return _usage_k(msg["usage"])
+    return None
+
+
 def latest_stops(sl_dir: str | Path) -> dict[str, tuple[float, str]]:
     """{agent_id: (t, transcript)} of the newest stop per agent_id."""
     out: dict[str, tuple[float, str]] = {}
@@ -298,6 +316,10 @@ def sync(data: dict[str, Any], sl_dir: str | Path, now_ms: float | None = None, 
         t, tr = st
         if ag.get("backend") not in ("herdr", "t3") and ag.get("baseline_k") is None and tr:  # an in-process agent's READY baseline, kept once set
             base = ready_k(tr)
+            if base is None:  # #1962: no READY turn; the first record holds the task message, not yet the prime it reads
+                first = first_k(tr)
+                pf = Path(sl_dir) / ("prime-haiku.md" if ag.get("tier") == "haiku" else "prime.md")  # assign.prime_k's rule; workflow sits above
+                base = None if first is None else round(first + (pf.stat().st_size / 4000 if pf.is_file() else 0.0), 1)
             if base is not None:
                 ag["baseline_k"] = base
         k = context_k(tr) if tr else None
