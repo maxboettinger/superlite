@@ -2963,6 +2963,29 @@ def test_end_keeps_verdict_before_moving_metrics_and_passes_the_branch(repo):
     assert json.loads(next((sd / "runs").glob("*/run.json")).read_text())["branch"] == "feat"
 
 
+def test_end_lists_each_final_review_with_its_head_in_the_manifest(repo):  # #1970: the worktree and its final-reviews.jsonl go, run.json stays
+    sd = repo / ".superlite"
+    start = datetime(2026, 12, 12, 10, 0)
+    put(sd, "orchestrator.json", {"mode": "ai", "started": start.isoformat(), "time": start.isoformat()})
+    t = int(start.timestamp() * 1000)
+    row = {**W5, "branch": "feat", "dirty": False}
+    put(sd, run_archive.FINAL_REVIEWS, {**row, "t": t - 5000, "label": "FR1", "head": "0" * 40, "verdict": "APPROVED"},  # an earlier run
+        {**row, "t": t + 1000, "label": "FR1", "head": "a" * 40, "verdict": "CHANGES_REQUESTED"},
+        {**row, "t": t + 2000},  # a stop row without a head
+        {**row, "t": t + 3000, "label": "FR2", "head": "b" * 40, "verdict": "APPROVED", "dirty": True},
+        {**row, "t": t + 4000, "label": "FR3", "head": "c" * 40, "verdict": "APPROVED"})
+    sol = {"status": "ok", "verdict": "APPROVED"}
+    put(sd, "opinions/review-1.json", {"stage": "review", "head": "a" * 40, "round": 1, "members": {"sol": sol}})
+    put(sd, "opinions/review-3.json", {"stage": "review", "head": "a" * 40, "round": 4, "members": {"sol": {**sol, "verdict": "CHANGES_REQUESTED"}}})  # a later round on FR1's head
+    put(sd, "opinions/review-2.json", {"stage": "review", "head": "c" * 40, "round": 3, "members": {"sol": {"status": "skipped", "verdict": ""}}})
+    orchestrator.end(sd)
+    info = json.loads(next((sd / "runs").glob("*/run.json")).read_text())
+    assert info["final_reviews"] == [
+        {"label": "FR1", "head": "a" * 40, "dirty": False, "verdict": "CHANGES_REQUESTED", "t": t + 1000, "sol": "APPROVED"},
+        {"label": "FR2", "head": "b" * 40, "dirty": True, "verdict": "APPROVED", "t": t + 3000, "sol": None},
+        {"label": "FR3", "head": "c" * 40, "dirty": False, "verdict": "APPROVED", "t": t + 4000, "sol": None}]
+
+
 def test_end_then_hook_is_silent(repo):
     big(repo)
     sd = repo / ".superlite"

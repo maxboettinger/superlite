@@ -129,13 +129,13 @@ def next_run(sd: Path, stage: str) -> int:
     return max(_runs(sd, stage, "json|md"), default=0) + 1  # a plan copy (.md) takes its number before the results exist
 
 
-def write_results(sd: Path, stage: str, n: int, input_path: Path, members: Mapping[str, Mapping[str, Any]]) -> Path:
+def write_results(sd: Path, stage: str, n: int, input_path: Path, members: Mapping[str, Mapping[str, Any]], head: str = "") -> Path:
     out = {name: {**m, "findings": [{**f, "id": f"{stage}-{n}-{name}-{i}"} for i, f in enumerate(m["findings"], 1)],
                   "rejected": []} for name, m in members.items()}
     _dir(sd).mkdir(parents=True, exist_ok=True)
     p = _dir(sd) / f"{stage}-{n}.json"
     with p.open("x", encoding="utf-8") as fh:  # FileExistsError: results are never overwritten
-        json.dump({"stage": stage, "input": str(input_path), "members": out}, fh, indent=1, ensure_ascii=False)
+        json.dump({"stage": stage, "input": str(input_path), **({"head": head} if head else {}), "members": out}, fh, indent=1, ensure_ascii=False)
     return p
 
 

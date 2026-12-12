@@ -2,10 +2,11 @@
 """End-of-build report: actual metrics next to the projected ones.
 
     report.py --plan PLAN.md [--dir <state folder>] [--full | --json]
-    report.py --list [--plans docs/plans] [--root DIR]  |  --show NAME [--full] [--root DIR]
+    report.py --list [--plans docs/plans] [--root DIR]  |  --show NAME [--full] [--root DIR]  |  --reviews [--root DIR]
 
 --list and --show also read the runs archived in `<main checkout>/.superlite/runs/<id>/` (run_archive): --list names them after the
 stored reports, --show finds one by run id or plan name when the plans folder holds no such report. --root picks the project.
+--reviews prints the archived runs' final reviews as a JSON list, newest run first (run, branch, fleet, label, head, dirty, verdict, t, sol).
 
 Actual: metrics.task_records / coordinator_record (agent transcripts), the ledger's last full test run (finish.test_result, a newer run named beside it; test-summary.json when the ledger holds none), incidents.jsonl.
 Projected: `.superlite/projection.json`, saved by `plan_tools lint --stable` (a fixed forecast); without it the
@@ -329,6 +330,12 @@ def list_reports(plans_dir: str | Path, archive: str | Path | None = None) -> st
     return "\n".join(out) + "\n"
 
 
+def final_reviews(archive: str | Path) -> list[dict[str, Any]]:
+    """Each final review of the archived runs with the head it saw (run.json `final_reviews`, #1970), newest run first; a reopened run is left out."""
+    return [{"run": r["id"], "branch": r.get("branch"), "fleet": r.get("fleet"), **v}
+            for r in run_archive.runs(Path(archive)) if not r.get("reopened") for v in r.get("final_reviews") or []]
+
+
 def show_report(name: str, plans_dir: str | Path, full: bool = False, archive: str | Path | None = None) -> str:
     """A stored build's summary (or its full file); NAME is a plan name or basename, with or without extension."""
     stem = Path(name).name
@@ -582,6 +589,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--list", action="store_true", help="list the stored reports, newest first")
     ap.add_argument("--show", metavar="NAME", help="print a stored build's summary (with --full: its file)")
+    ap.add_argument("--reviews", action="store_true", help="print the archived runs' final reviews as JSON: reviewed head, verdict and the Sol verdict on that head")
     ap.add_argument("--plans", default=None,
                     help="where the plans and their stored reports are (default: docs/superpowers/plans when it exists, else docs/plans)")
     ap.add_argument("--batches", action="store_true", help="print the batch cost and quality rows")
@@ -597,13 +605,16 @@ def main(argv: list[str] | None = None) -> int:
         rows = batch_cost.read_rows(a.root or core_git.main_root(state.default_root().resolve()))
         sys.stdout.write(json.dumps(batches_json(rows), indent=1) + "\n" if a.json else batches_text(rows))
         return 0
-    if a.list or a.show:
-        a.plans = a.plans or str(run_archive.plans_dir(state.default_root()))
+    if a.list or a.show or a.reviews:
         archive = run_archive.archive_dir(Path(a.root or state.default_root().resolve()) / ".superlite")
+        if a.reviews:
+            sys.stdout.write(json.dumps(final_reviews(archive), indent=1) + "\n")
+            return 0
+        a.plans = a.plans or str(run_archive.plans_dir(state.default_root()))
         sys.stdout.write(list_reports(a.plans, archive) if a.list else show_report(a.show, a.plans, a.full, archive))
         return 0
     if not a.plan:
-        ap.error("--plan is required (or --list / --show NAME)")
+        ap.error("--plan is required (or --list / --show NAME / --reviews)")
     if not (Path(a.dir) / "metrics.jsonl").is_file():
         print(f"report: no metrics.jsonl in {a.dir} (--dir is the .superlite folder itself)", file=sys.stderr)
         return 2

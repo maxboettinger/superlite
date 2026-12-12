@@ -12783,6 +12783,30 @@ def test_record_writes_head(repo_review_gap_1384):
     d = json.loads((sd / "final-review.json").read_text())
     assert (d["head"], d["root"], d["label"]) == (head, str(root), "FR1") and isinstance(d["t"], int)
 
+def test_reviewed_gives_the_head_of_the_labelled_round(repo_review_gap_1384):  # #1970
+    root, sd, head = repo_review_gap_1384
+    assert review_gap.reviewed(sd, "FR1") is None
+    review_gap.record(sd, root, "FR1")
+    assert review_gap.reviewed(sd, "FR1") == {"label": "FR1", "head": head, "dirty": False}
+    assert review_gap.reviewed(sd, "FR2") is None
+    (root / "new.txt").write_text("x")
+    review_gap.record(sd, root, "FR2")
+    assert review_gap.reviewed(sd, "FR2") == {"label": "FR2", "head": head, "dirty": True}
+
+def test_failed_status_leaves_dirty_unknown(repo_review_gap_1384, monkeypatch):  # #1970
+    root, sd, head = repo_review_gap_1384
+    real = review_gap._git
+    monkeypatch.setattr(review_gap, "_git", lambda r, *a: (None, "") if a[0] == "status" else real(r, *a))
+    review_gap.record(sd, root, "FR1")
+    assert review_gap.reviewed(sd, "FR1") == {"label": "FR1", "head": head, "dirty": None}
+
+@pytest.mark.parametrize("rel", [".superlite/a.json", "docs/plans/p.md", "docs/superpowers/plans/p.md"])
+def test_run_state_and_the_plan_are_no_uncommitted_change(repo_review_gap_1384, rel):  # #1970: finish commits the plan after the final review
+    root, sd, _ = repo_review_gap_1384
+    (root / rel).parent.mkdir(parents=True); (root / rel).write_text("x")
+    review_gap.record(sd, root, "FR1")
+    assert review_gap.reviewed(sd, "FR1")["dirty"] is False
+
 def test_line_counts_commits_after(repo_review_gap_1384):
     root, sd, head = repo_review_gap_1384
     review_gap.record(sd, root); commit_review_gap_1384(root); commit_review_gap_1384(root)
@@ -12839,6 +12863,13 @@ def test_send_brief_records_in_the_launch_cwd(world_review_gap_1384, tmp_path):
     assert (d["head"], d["root"]) == (head, str(world_review_gap_1384.sd.resolve().parent))
     commit_review_gap_1384(world_review_gap_1384.proj)
     assert review_gap.line(world_review_gap_1384.sd) == f"1 commit after the last final review ({head[:7]})"
+
+def test_send_brief_private_folder_records_the_launch_repository(world_review_gap_1384, tmp_path, monkeypatch):  # #1970
+    head = init(tmp_path / "launch")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path / "launch"))
+    monkeypatch.setattr(state, "private", lambda sd: True)
+    send(world_review_gap_1384, "final-reviewer")
+    assert json.loads((world_review_gap_1384.sd / "final-review.json").read_text())["head"] == head
 
 def test_send_brief_remote_launch_cwd_records_the_local_head(world_review_gap_1384, tmp_path):
     head = init(world_review_gap_1384.proj)

@@ -562,7 +562,7 @@ def _record_review(sd: Path, wid: str, label: str) -> None:
     try:
         w = fs.load(sd)["workers"].get(wid, {})
         if w.get("role") == "final-reviewer":
-            review_gap.record(sd, Path(sd).resolve().parent, label)  # the run checkout, never the reviewer's own worktree | spawn
+            review_gap.record(sd, state.project(sd).resolve(), label)  # the run checkout (a private folder: the launch repository), never the reviewer's own worktree | spawn
     except Exception as e:
         print(f"{wid}: reviewed commit not recorded: {e}", file=sys.stderr)
 
@@ -1030,7 +1030,7 @@ def _result(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
     if role == "final-reviewer" and rep["status"] in ("APPROVED", "CHANGES_REQUESTED"):
         try:  # the Stop hook reads the kept file when no stop record names the verdict; a failed keep must not lose the report
             ra = importlib.import_module("superlite.gitops.run_archive")
-            ra.keep_review(Path(sd), wid, rep["status"] + (" (partial)" if part else ""), ra.branch_of(Path(sd)))
+            ra.keep_review(Path(sd), wid, rep["status"] + (" (partial)" if part else ""), ra.branch_of(Path(sd)), review_gap.reviewed(Path(sd), label))
         except Exception:
             pass
     return rep, unrun, part

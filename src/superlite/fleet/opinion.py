@@ -141,6 +141,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     _, lines = opinion_cleanup.cleanup(sd)  # earlier records first
     for line in lines:
         print(line)
+    head = opinion_git.head(root) if a.stage == "review" else ""  # before the members start: the commit they see (#1970)
     inputs, notes = _inputs(a.stage, sd, n, given)
     for line in notes:
         print(line, file=sys.stderr)
@@ -169,7 +170,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         if line not in lines:
             print(line)
     members = {x: {k: got[x][k] for k in ("status", "why", "verdict", "findings")} for x in names}
-    results = opinion_results.write_results(sd, a.stage, n, inputs[0], members)
+    results = opinion_results.write_results(sd, a.stage, n, inputs[0], members, head)
     print(f"results: {results}")
     if a.stage == "review":
         report = opinion_results.write_fr(sd, a.round, n)

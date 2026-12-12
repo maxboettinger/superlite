@@ -324,12 +324,17 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None, collect: 
         run_archive.keep_final_reviews(sd, run_archive.branch_of(sd))  # a private state folder takes the launch checkout's branch
     except Exception:  # end never fails on it
         pass
+    start = run_start(sd)
+    reviews: list[dict[str, Any]] = []
+    try:  # with the reviewed heads: the worktree and its kept lines go, run.json stays (#1970)
+        reviews = run_archive.final_reviews(sd, start)
+    except Exception:  # end never fails on it
+        pass
     present = [f for f in RUN_FILES if f != "briefs" and (sd / f).exists()]
     kept = sorted(p.name for p in (sd / "briefs").iterdir() if p.name not in KEEP_BRIEFS) if (sd / "briefs").is_dir() else []  # briefs, one by one
     present += sorted({p.name for pat in ("test-summary-*.json", "test-summary-*.log", "test-summary.latest")  # per-run summaries
                        for p in sd.glob(pat)})
     batch = lead_batch(sd)
-    start = run_start(sd)
     old_files, old_briefs, dest = [], [], None  # written before the run started: moved aside under leftovers/ (#1418)
     if start is not None and (present or kept):
         def older(p: Path) -> bool:
@@ -401,7 +406,7 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None, collect: 
     info = {"id": dest.name, "run_id": tel["run"], "batch": batch, "branch": branch, "worktree": str(checkout),
             "plan": str(plan_path.resolve()) if plan_path else None, "ended": now(), "lead_brief": lead_brief_hash(sd),
             "started": datetime.fromtimestamp(start).isoformat(timespec="seconds") if start is not None else None, "leftovers": leftovers,
-            "mode": tel.get("mode"), "orchestrator": tel.get("orchestrator"), "fleet": tel.get("fleet")}
+            "mode": tel.get("mode"), "orchestrator": tel.get("orchestrator"), "fleet": tel.get("fleet"), "final_reviews": reviews}
     run_archive.write_manifest(dest, info)
     run_archive.write_manifest(dest, {**info, "files": sorted(p.name for p in dest.iterdir())})  # run.json lists itself
     trimmed = run_archive.prune(dest.parent)
