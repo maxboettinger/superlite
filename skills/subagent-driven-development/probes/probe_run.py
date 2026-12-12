@@ -202,6 +202,8 @@ def exc_from_text(text: str) -> str:
 
 
 LATE_DEATH = "server found stopped before the next request probe; restarted"
+SEQ_DEATH = "server stopped during the sequence; restarted"
+OWN_DEATH = "server stopped during this request, also on a fresh start; restarted"
 
 
 # ----------------------------------------------------------------------------- worker side
@@ -302,7 +304,20 @@ def named_raise(e: BaseException, names: Iterable[str]) -> bool:  # k = names
     return False
 
 
-def _exec_one(st: _WorkerState, entry: str, item: object, expect: dict[str, Any] | None, timeout: float, first: bool = True) -> tuple[tuple[object, ...] | None, dict[str, Any] | None]:
+def _connection_lost(e: BaseException) -> bool:  # c = length of the exception chain
+    """True when e, or an exception it came from, is a lost connection: reset, refused, aborted or a broken pipe."""
+    seen: set[int] = set()
+    cur: BaseException | None = e
+    while cur is not None and id(cur) not in seen:
+        if isinstance(cur, ConnectionError):
+            return True
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _exec_one(st: _WorkerState, entry: str, item: object, expect: dict[str, Any] | None, timeout: float, first: bool = True,
+              retry: bool = True) -> tuple[tuple[object, ...] | None, dict[str, Any] | None]:
     """Return (normalized_result, problem|None). problem = dict(status, detail, ...)."""
     ad = st.adapter
     expected = tuple(getattr(ad, "EXPECTED_ERRORS", (ValueError,)))  # k = expected error types
@@ -318,8 +333,7 @@ def _exec_one(st: _WorkerState, entry: str, item: object, expect: dict[str, Any]
                 _stop_server(st)
                 _start_server(st)
                 if dead and not first:  # an earlier item of this Seq killed it
-                    return None, {"status": "crash", "exc": "ServerDied", "frames": [],
-                                  "detail": "server stopped during the sequence; restarted"}
+                    return None, {"status": "crash", "exc": "ServerDied", "frames": [], "detail": SEQ_DEATH}
             else:
                 _start_server(st)
         if entry == "call":
@@ -373,6 +387,18 @@ def _exec_one(st: _WorkerState, entry: str, item: object, expect: dict[str, Any]
                           "frames": [(f.filename, f.lineno) for f in traceback.extract_tb(e.__traceback__)][::-1]}
         if getattr(e, "probe_setup_error", False):  # the adapter's own verdict: the plan's entry is wrong, the code under test is not
             return None, {"status": "setup-error", "exc": type(e).__name__, "detail": str(e)[:200], "frames": []}
+        if entry in ("request", "raw") and st.port is not None and _connection_lost(e) and not _healthy(st):
+            # the server passed the pre-check but is gone (#486): a closed listener on WSL2 still accepts, then resets
+            _stop_server(st)
+            _start_server(st)
+            if not first:
+                return None, {"status": "crash", "exc": "ServerDied", "frames": [], "detail": SEQ_DEATH}
+            if not retry:  # the request stopped a fresh server too: the death is this probe's
+                return None, {"status": "crash", "exc": "ServerDied", "frames": [], "detail": OWN_DEATH}
+            res, problem = _exec_one(st, entry, item, expect, timeout, first, retry=False)  # one retry on the fresh server
+            if not (problem and problem.get("detail") == OWN_DEATH):  # it was dead before this request: the probe before's
+                st.found_dead, st.dead_input = True, st.last_input
+            return res, problem
         frames = [(f.filename, f.lineno) for f in traceback.extract_tb(e.__traceback__)][::-1]
         return None, {"status": "crash", "exc": type(e).__name__, "detail": str(e)[:200],
                       "frames": frames}

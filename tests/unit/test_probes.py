@@ -501,6 +501,65 @@ def test_a_server_found_dead_inside_a_sequence_is_not_blamed_on_the_probe_before
     seq = next(p for p in res["probes"] if p["id"] == "http/seq")
     assert seq["status"] == "crash" and "sequence" in seq["message"], seq
     assert [g["exc"] for g in res["failures"]] == ["ServerDied"] and res["failures"][0]["probes"] == ["http/seq"], res["failures"]
+STALE_LISTENER = '''
+_STALE = {"dead": False, "reset": False}
+_fixture_request = request
+_fixture_start = start_server
+def start_server():
+    _STALE.update(dead=False, reset=False)
+    return _fixture_start()
+def request(method, path, body):
+    """After /crash, or during /reset, the dead server's listener resets the connection, as on WSL2 (#486)."""
+    if _STALE["dead"] or path.startswith("/reset"):
+        _STALE.update(dead=True, reset=True)
+        raise ConnectionResetError(104, "Connection reset by peer")
+    out = _fixture_request(method, path, body)
+    if path.startswith("/crash"):
+        _STALE["dead"] = True
+    return out
+def health():
+    """Passes until the dead server has reset a request."""
+    return not _STALE["reset"]
+'''
+def _stale_listener_project(tmp_path):
+    proj = make_project(tmp_path, "probe_server")
+    with open(proj / "adapter.py", "a", encoding="utf-8") as fh:
+        fh.write(STALE_LISTENER)
+    return proj
+def test_a_reset_after_a_passing_health_check_is_a_crash_of_the_probe_before(tmp_path):
+    proj = _stale_listener_project(tmp_path)
+    res = run(proj, "--categories", "http", "--probes", proj / "probes_crash", "--workers", "1",
+              "--files", "src/fixture_site.py")
+    assert len(res.get("failures", [])) == 1, (res.get("failures"), res.get("stats", res))
+    group = res["failures"][0]
+    assert group["probes"] == ["http/echo_10"] and group["exc"] == "ServerDied", group
+    echo11 = next(p for p in res["probes"] if p["id"] == "http/echo_11")
+    assert echo11["status"] == "pass", echo11
+    assert res["stats"]["server_found_dead"] == 1 and res["stats"]["server_starts"] == 2, res["stats"]
+def test_a_reset_inside_a_sequence_is_a_server_death_during_the_sequence(tmp_path):
+    proj = _stale_listener_project(tmp_path)
+    probes = proj / "probes_seq"
+    probes.mkdir()
+    (probes / "seq.py").write_text(LATE_PROBES.format(probes=(
+        'P("ok", "request", lambda n, ctx: ("GET", "/echo", None)), '
+        'P("seq", "request", lambda n, ctx: Seq([("GET", "/crash", None), ("GET", "/echo", None)]))')),
+        encoding="utf-8")
+    res = run(proj, "--categories", "http", "--probes", probes, "--workers", "1", "--files", "src/fixture_site.py")
+    seq = next(p for p in res["probes"] if p["id"] == "http/seq")
+    assert seq["status"] == "crash" and "sequence" in seq["message"], seq
+    assert [g["exc"] for g in res["failures"]] == ["ServerDied"] and res["failures"][0]["probes"] == ["http/seq"], res["failures"]
+    assert res["stats"]["server_found_dead"] == 0, res["stats"]
+def test_a_request_that_resets_a_fresh_server_too_is_its_own_server_death(tmp_path):
+    proj = _stale_listener_project(tmp_path)
+    probes = proj / "probes_reset"
+    probes.mkdir()
+    (probes / "reset.py").write_text(LATE_PROBES.format(probes=(
+        'P("ok", "request", lambda n, ctx: ("GET", "/echo", None)), '
+        'P("reset", "request", lambda n, ctx: ("GET", "/reset", None))')), encoding="utf-8")
+    res = run(proj, "--categories", "http", "--probes", probes, "--workers", "1", "--files", "src/fixture_site.py")
+    ok = next(p for p in res["probes"] if p["id"] == "http/ok")
+    assert ok["status"] == "pass" and res["stats"]["server_found_dead"] == 0, (ok, res["stats"])
+    assert [g["exc"] for g in res["failures"]] == ["ServerDied"] and res["failures"][0]["probes"] == ["http/reset"], res["failures"]
 def test_the_regression_test_of_a_server_death_fails_while_the_server_still_dies(tmp_path):
     proj = make_project(tmp_path, "probe_server")
     res = run(proj, "--categories", "http", "--probes", proj / "probes_crash", "--workers", "1",
