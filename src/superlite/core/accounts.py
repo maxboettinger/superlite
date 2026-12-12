@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
-from superlite.core import jsonfile
+from superlite.core import claude_auth, jsonfile
 from superlite.core.state import home  # $SUPERLITE_HOME
 
 FIVE_HOUR_MAX = 90  # 5-hour (`session`) percent at or above this skips the account
@@ -110,20 +110,14 @@ def _load() -> dict[str, Any]:
 
 
 def logged_in(cdir: str, env: Mapping[str, str] | None = None) -> bool | None:  # `claude auth status --json` loggedIn for a config dir; None when unknown (#1182)
-    if os.environ.get("SUPERLITE_AUTH_STATUS_LIVE") == "0":
-        return None
     e = os.environ if env is None else env
     child = dict(e)
     if is_default_dir(cdir, e):
         child.pop("CLAUDE_CONFIG_DIR", None)
     else:
         child["CLAUDE_CONFIG_DIR"] = os.path.expanduser(cdir)
-    try:
-        r = subprocess.run([e.get("SUPERLITE_CLAUDE_BIN") or "claude", "auth", "status", "--json"], capture_output=True, text=True, timeout=10, check=False, env=child)
-        data = json.loads(r.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return None
-    val = data.get("loggedIn") if isinstance(data, dict) else None
+    _, data = claude_auth.status(e.get("SUPERLITE_CLAUDE_BIN") or "claude", child)
+    val = data.get("loggedIn")
     return val if isinstance(val, bool) else None
 
 

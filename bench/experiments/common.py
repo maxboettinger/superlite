@@ -10,12 +10,16 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "src"))
+from superlite.core import claude_auth  # noqa: E402
+
 CLAUDE = shutil.which("claude") or "claude"
 SUPERPOWERS_OFF = {"superpowers@claude-plugins-official": False}
 
@@ -97,8 +101,9 @@ def run_claude(prompt: str, *, model: str = "opus", cwd: Path, budget: float = 2
                fork: bool = False, effort: str | None = None, extra_args: list[str] | None = None,
                env_extra: dict[str, str] | None = None, log: Path | None = None, timeout: int = 1800) -> Run:
     cwd.mkdir(parents=True, exist_ok=True)
+    env = clean_env(fork, env_extra)
     args = [CLAUDE, "-p", "--model", model, "--permission-mode", "auto", "--permission-prompts", "none",
-            "--output-format", "stream-json", "--verbose", "--max-budget-usd", str(budget),
+            "--output-format", "stream-json", "--verbose", *claude_auth.budget_args(CLAUDE, env, cwd, str(budget)),
             "--settings", json.dumps({"enabledPlugins": SUPERPOWERS_OFF, "skillOverrides": {"orchestrator": "off"}})]
     if plugin_superlite:
         args += ["--plugin-dir", str(REPO)]
@@ -107,7 +112,7 @@ def run_claude(prompt: str, *, model: str = "opus", cwd: Path, budget: float = 2
     args += extra_args or []
     t0 = time.time()
     proc = subprocess.run(args, cwd=cwd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                          env=clean_env(fork, env_extra), timeout=timeout)
+                          env=env, timeout=timeout)
     secs = time.time() - t0
     if log:
         log.write_text(proc.stdout, encoding="utf-8")

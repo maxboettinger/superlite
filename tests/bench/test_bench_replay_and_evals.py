@@ -1916,6 +1916,7 @@ REPLY = ("Verdict: CHANGES_REQUESTED\n"
 
 @pytest.fixture
 def faked(repo, monkeypatch):
+    monkeypatch.setenv("SUPERLITE_AUTH_STATUS_LIVE", "0")
     seen = {"cmds": []}
     real_run = live._run
 

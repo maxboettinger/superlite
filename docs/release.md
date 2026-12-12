@@ -51,6 +51,7 @@ A case is `bench/golden/<id>/case.json`: a base commit, frozen issue text, hidde
 ## Golden runs
 
 - `sl golden run [--level minor|major | --ids a,b] [--no-rerun] [--timeout S]` runs cases in sealed copies; nothing is pushed and no pull request is opened.
+- Golden runs stop a lead above three times its baseline cost unless its recorded launch account verifies as a Claude subscription. Cost reporting and the case timeout apply to every lead.
 - A case passes on facts of the run: the lead ended at the ship stop, the cost row has plan tasks, a final review round and a full suite run, and the last full suite run was green.
 - The hidden tests are a score, not a gate: they are the original pull request's tests and check choices the issue does not state, so a correct but different solution fails some of them. The row stores `hidden` (counts) and `hidden_share`; a share below the case's earlier runs only warns.
 - A case whose lead got no slot (machine busy) prints `NOT RUN`, is stored with `started` false and is not rerun.

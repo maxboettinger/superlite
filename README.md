@@ -185,6 +185,8 @@ From the repo root. `harness.py` runs one arm headless and scores it against the
 
 Arms are `superpowers` and `superlite`. Environment variables: `SUPERLITE_PLUGIN_DIR` points the superlite arm at another plugin directory (for example a worktree of an older commit, as a frozen baseline); `BENCH_PROMPT_SUFFIX` appends text to the task prompt.
 
+Benchmarks report cost for every account. Verified Claude subscriptions run without a dollar limit. API and unknown accounts keep the per-run limits, including `BENCH_BUDGET` and the weighted shares of `--cost-cap`.
+
 Analysis scripts:
 
     python bench/report_mechanical.py bench/results/<run>.mechanical.json bench/results/*.json

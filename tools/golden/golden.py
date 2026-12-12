@@ -35,14 +35,14 @@ from pathlib import Path
 
 from superlite.backlog import checks as backlog_checks  # noqa: E402
 from tools.golden import golden_case  # noqa: E402
-from superlite.core import jsonfile  # noqa: E402
+from superlite.core import claude_auth, jsonfile  # noqa: E402
 from tools.golden import golden_seal  # noqa: E402
 from superlite.reporting import scoreboard  # noqa: E402
 
 LEVELS = {"minor": ["small", "typical"], "major": ["small", "typical", "large"]}
 SLICE_S = 300  # wait slice, so a runaway lead cost can end a case early
 TEST_TIMEOUT = 900  # the hidden tests may not hang a case
-COST_CAP = 3  # a lead cost above 3x baseline ends the case
+COST_CAP = 3  # a metered lead above 3x baseline ends the case
 WARN_X = 2  # a lead cost or turn count above 2x baseline warns
 
 
@@ -184,7 +184,7 @@ def _plugin(src: Path) -> str:
     return plugin
 
 
-def lead_plugin(clone: Path) -> str | None:  # the plugin the clone's lead loaded, read from its recorded launch argv
+def _lead_launch(clone: Path) -> dict[str, Any] | None:
     try:
         data = json.loads((Path(clone) / ".superlite" / "fleet.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -192,15 +192,39 @@ def lead_plugin(clone: Path) -> str | None:  # the plugin the clone's lead loade
     workers = data.get("workers") if isinstance(data, dict) else None
     if not isinstance(workers, dict):
         return None
-    argv = None
+    latest = None
     for rec in workers.values():  # the last lead record wins: a retried start comes after the blocked one
         launch = rec.get("launch") if isinstance(rec, dict) and rec.get("role") == "lead" else None
         if isinstance(launch, dict) and isinstance(launch.get("argv"), list):
-            argv = launch["argv"]
-    if argv is None:
+            latest = launch
+    return latest
+
+
+def lead_plugin(clone: Path) -> str | None:  # the plugin the clone's lead loaded, read from its recorded launch argv
+    launch = _lead_launch(clone)
+    if launch is None:
         return None
+    argv = launch["argv"]
     i = argv.index("--plugin-dir") if "--plugin-dir" in argv else -1
     return _plugin(Path(str(argv[i + 1]))) if 0 <= i < len(argv) - 1 else "installed"
+
+
+def _lead_subscription(clone: Path) -> bool:
+    launch = _lead_launch(clone) or {}
+    lead, cwd = launch.get("env"), launch.get("cwd")
+    if not isinstance(lead, dict) or lead.get("SUPERLITE_FLEET_ROLE") != "lead" or claude_auth.auth_override(lead):
+        return False
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    # A default-profile lead omits CLAUDE_CONFIG_DIR, even when the coordinator sets it.
+    env = golden_seal._env()
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    if "CLAUDE_CONFIG_DIR" in lead:
+        directory = lead["CLAUDE_CONFIG_DIR"]
+        if not isinstance(directory, str) or not directory:
+            return False
+        env["CLAUDE_CONFIG_DIR"] = directory
+    return claude_auth.subscription("claude", env, Path(cwd))
 
 
 def _await(seal: ModuleType, clone: Path, case: dict[str, Any], timeout_s: int) -> dict[str, Any]:
@@ -214,7 +238,7 @@ def _await(seal: ModuleType, clone: Path, case: dict[str, Any], timeout_s: int) 
         live = getattr(seal, "lead_cost", None)  # the batch row exists only after the lead stopped
         spent = live(clone) if live else float(((seal.row(clone) or {}).get("lead") or {}).get("cost_usd", 0) or 0)
         over = cap and spent > cap
-        if left <= 0 or over or ABORT.is_set():
+        if left <= 0 or ABORT.is_set() or (over and not _lead_subscription(clone)):
             return res
 
 

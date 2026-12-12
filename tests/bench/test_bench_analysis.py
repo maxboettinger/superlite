@@ -458,7 +458,7 @@ def test_arms_are_validated():
     with pytest.raises(ValueError, match="agent:model"):
         ab.parse_arms("implementer", [], [])
     assert ab.agent_def("opus", "fixer-sonnet")["model"] == "opus"
-    cmd = ab.claude_cmd("opus", "p", 0.5, "fixer-sonnet")
+    cmd = ab.claude_cmd("opus", "p", 0.5, "fixer-sonnet", env={"ANTHROPIC_API_KEY": "fake"}, cwd=ab.ROOT)
     assert cmd[cmd.index("--agent") + 1] == "fixer-sonnet" and json.loads(cmd[cmd.index("--agents") + 1])["fixer-sonnet"]["model"] == "opus"
 
 

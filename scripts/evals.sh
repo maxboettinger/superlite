@@ -22,7 +22,10 @@ stamp=$(date -u +%Y-%m-%dT%H-%M-%SZ)-$$
 run() {
   local out=$1
   shift
-  claude plugin eval "$copy" --trust-plugin --no-publish --scaffold --judge-model haiku --max-cost-usd 5 \
+  if ! python3 -I src/superlite/core/claude_auth.py; then
+    set -- --max-cost-usd 5 "$@"
+  fi
+  claude plugin eval "$copy" --trust-plugin --no-publish --scaffold --judge-model haiku \
     --keep-temp --output-dir "$out" \
     --allow-tools "Bash(pytest:*)" "Bash(python3:*)" Edit Write "$@"
 }

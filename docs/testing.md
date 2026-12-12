@@ -146,5 +146,6 @@ Run this manual check after merge. T3 loads the main checkout. The Stop hook doe
 - Run e2e and evals once per change, not once per edit. They spend quota.
 - A change is done only when every layer its paths require ran green since the change, or a ruling records why one was skipped.
 - The e2e tests need `SUPERLITE_E2E=1`. Without it they skip, and the skip is not a pass.
+- Evals and benchmarks omit dollar limits when `claude auth status --json` confirms a first-party Claude subscription for the launch account. API credentials, provider overrides and unknown status keep the limits, including $5 per eval invocation. Time and turn limits still apply. Explicit whole-plan budgets still govern dispatch across accounts and providers.
 - A red evals run reruns, once, each failing case whose with-plugin runs disagree (one passed, one failed): `scripts/evals_retry.py` picks them from `evals/results/last.json`, and the suite is green when every rerun is green. A red rerun does not stop the reruns of the other cases; a rerun that exits with another error, such as the cost ceiling, stops the script. A case that failed every run stays red.
 - A red evals run keeps the trace of each failed with-plugin run in `evals/results/<stamp>-<pid>/traces/`.

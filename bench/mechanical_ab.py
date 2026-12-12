@@ -9,7 +9,7 @@ RUN_DIR is a git repo with `docs/plans/*.md` and a committed Wave 0 / stub state
 newest whose subject starts with "Wave 0", else HEAD); `.superlite/prime.md` and `brief.md` are copied
 in if present. Tasks default to those the plan marks `Kind: mechanical`; --tasks names others (say why
 in the report). Each run is `claude -p --agent <implementer>` headless with the clean-env
-recipe of harness.py, a per-run cost cap (the total --cost-cap split by weight: Sonnet 4, Haiku 1) and a
+recipe of harness.py, a metered limit (--cost-cap split by weight, Sonnet 4, Haiku 1) and a
 hard timeout; only that run's process tree is killed, by PID. No run starts while a `harness.py run`
 process is active (checked right before launching; --wait polls, otherwise exit code 3).
 
@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
 import taskmetrics as mechanical  # noqa: E402
+from superlite.core import claude_auth  # noqa: E402
 
 ROOT = harness.ROOT
 AGENTS = {"haiku": "superlite:implementer-haiku", "sonnet": "superlite:implementer"}
@@ -221,14 +222,16 @@ def agent_def(model: str, agent: str | None = None) -> dict[str, Any]:
             "model": model, "tools": [t.strip() for t in meta.get("tools", "").split(",") if t.strip()]}
 
 
-def claude_cmd(model: str, prompt: str, budget: float, agent: str | None = None) -> list[str]:
+def claude_cmd(model: str, prompt: str, budget: float, agent: str | None = None, *, env: dict[str, str], cwd: Path) -> list[str]:
     name = agent or AGENTS[model].split(":")[1]
     meta = agent_def(model, name)
     effort = re.search(r"^effort:\s*(\w+)", (ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8"), re.M)
     settings = {"enabledPlugins": {"superpowers@claude-plugins-official": False}}
-    return [shutil.which("claude") or "claude", "-p", prompt, "--agents", json.dumps({name: meta}), "--agent", name,
+    claude = shutil.which("claude") or "claude"
+    return [claude, "-p", prompt, "--agents", json.dumps({name: meta}), "--agent", name,
             *(["--effort", effort.group(1)] if effort else []), "--settings", json.dumps(settings),
-            "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--max-budget-usd", f"{budget:.2f}"]
+            "--permission-mode", "auto", "--output-format", "stream-json", "--verbose",
+            *claude_auth.budget_args(claude, env, cwd, f"{budget:.2f}")]
 
 
 def score(dest: Path, task: Task, verify: str, hidden: Path | None) -> dict[str, Any]:
@@ -277,11 +280,14 @@ def execute(job: dict[str, Any]) -> dict[str, Any]:
     try:
         prepare(job["run_dir"], job["commit"], dest, job["setup"], (job["plan"], task) if job["prime"] == "mini" else None)
         rec["prime_tokens_est"] = len((dest / ".superlite" / "prime.md").read_text(encoding="utf-8")) // 4 if (dest / ".superlite" / "prime.md").is_file() else 0
-        cmd = claude_cmd(model, brief_for(task, dest, job.get("template")), budget, agent)
+        env = harness.arm_env()
+        cmd = claude_cmd(model, brief_for(task, dest, job.get("template")), budget, agent, env=env, cwd=dest)
+        if "--max-budget-usd" not in cmd:
+            rec["budget_usd"] = None
         job["gate"]()  # last look at `ps` right before the launch
         t0 = time.time()
         with log.open("w", encoding="utf-8") as lf, (job["out"] / f"{tag}.stderr").open("w") as ef:
-            proc = subprocess.Popen(cmd, cwd=dest, stdout=lf, stderr=ef, stdin=subprocess.DEVNULL, env=harness.arm_env(),
+            proc = subprocess.Popen(cmd, cwd=dest, stdout=lf, stderr=ef, stdin=subprocess.DEVNULL, env=env,
                                     creationflags=0 if os.name != "nt" else subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
                                     start_new_session=os.name != "nt")
             rec["pid"] = proc.pid
@@ -367,7 +373,7 @@ def render(rows: list[dict[str, Any]], total_cost: float, cap: float) -> str:
         lines.append("| " + " | ".join(str(x) for x in (
             r["task"], r.get("agent", "-"), r["model"], r["prime"], f"{r['passed']}/{r['runs']}", r["median_first_tool_s"], r["median_prime_tokens"], r["median_s"], r["median_cost_usd"], r["median_tool_calls"],
             r["median_out_tokens"], r["median_ctx_tokens"], "; ".join(r["failures"]) or "-")) + " |")
-    lines.append(f"\nTotal spend ${total_cost:.2f} (cap ${cap:.2f}). Medians over the runs of each cell; 'ctx tok' = input + cache read + cache write.")
+    lines.append(f"\nTotal spend ${total_cost:.2f} (metered cap ${cap:.2f}). Medians over the runs of each cell; 'ctx tok' = input + cache read + cache write.")
     return "\n".join(lines)
 
 
@@ -384,14 +390,14 @@ def replay_order(cases: Sequence[str], arms: Sequence[str], n: int, seed: int) -
     return out
 
 
-def _replay_cmd(template: str | None, arm: str, cfg: dict[str, Any], prompt: Path, workdir: Path, budget: float) -> str:
+def _replay_cmd(template: str | None, arm: str, cfg: dict[str, Any], prompt: Path, workdir: Path, budget: float | None) -> str:
     lead = cfg["lead"]
     if template is None:
         template = ("claude -p --model {model} --effort {effort} --plugin-dir " + shlex.quote(str(ROOT)) +
-                    " --permission-mode auto --output-format stream-json --verbose --max-budget-usd {budget}"
-                    " < {prompt_file}")
+                    " --permission-mode auto --output-format stream-json --verbose"
+                    + (" --max-budget-usd {budget}" if budget is not None else "") + " < {prompt_file}")
     vals = {"prompt_file": prompt, "model": lead.get("model") or "", "effort": lead.get("effort") or "",
-            "budget": f"{budget:.4f}", "arm": arm, "workdir": workdir}
+            "budget": f"{budget:.4f}" if budget is not None else "", "arm": arm, "workdir": workdir}
     return template.format(**{k: shlex.quote(str(v)) for k, v in vals.items()})
 
 
@@ -416,11 +422,9 @@ def _shell(cmd: str, cwd: Path, timeout: float = 600) -> subprocess.CompletedPro
         return subprocess.CompletedProcess(cmd, 124, "", "")
 
 
-def _replay_one(case: dict[str, Any], arm: str, cfg: dict[str, Any], k: int, a: argparse.Namespace, work: Path, budget: float,
+def _replay_one(case: dict[str, Any], arm: str, cfg: dict[str, Any], k: int, a: argparse.Namespace, dest: Path, budget: float | None,
                 cases_dir: Path) -> dict[str, Any]:
-    repo = Path(case["repo"])
-    dest = work / f"{case['id']}-{arm}-{k}"
-    prepare(repo, case.get("base", "HEAD"), dest, case.get("setup", ""))
+    work = dest.parent
     base_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=dest, capture_output=True, text=True).stdout.strip()
     prompt = work / f"{case['id']}-{arm}-{k}.prompt.md"
     prompt.write_text(f"# {case['title']}\n\n{case.get('body', '')}\n\nFix it with a regression test, run the tests, "
@@ -526,14 +530,25 @@ def replay_main(argv: list[str]) -> int:
             cfg = cfgs[(cid, arm)]
             head = {"v": 1, "row": "replay", "t": time.strftime("%Y-%m-%dT%H:%M:%S"), "experiment": a.experiment, "arms": arms,
                     "arm": arm, "config": cfg["id"], "batch": f"{cid}#{k}", "case": cid, "trial": k}
-            if spent >= a.cost_cap:
+            case = by_id[cid]
+            dest = work / f"{cid}-{arm}-{k}"
+            # Only the built-in command can be tied to the Claude account in this checkout.
+            subscribed = False
+            repo = Path(case["repo"])
+            # Once exhausted, skip setup too unless Claude can still run on a subscription.
+            if spent < a.cost_cap or (a.agent_cmd is None and claude_auth.subscription("claude", os.environ, repo)):
+                prepare(repo, case.get("base", "HEAD"), dest, case.get("setup", ""))
+                subscribed = a.agent_cmd is None and claude_auth.subscription("claude", os.environ, dest)
+            if not subscribed and spent >= a.cost_cap:
                 body = {"end": "skipped", "lead": {"model": cfg["lead"].get("model"), "effort": cfg["lead"].get("effort"), "turns": 0,
                                                    "tokens": dict.fromkeys(("input", "cache_read", "cache_write", "output", "thinking"), 0),
                                                    "cost_usd": 0.0, "wall_s": 0.0},
                         "tests": {"repo_ok": False, "hidden_ok": False}, "judge": None, "quality": None}
             else:
-                body = _replay_one(by_id[cid], arm, cfg, k, a, work, (a.cost_cap - spent) / (len(order) - i), a.cases.resolve().parent)
-                spent += body["lead"]["cost_usd"]
+                budget = None if subscribed else (a.cost_cap - spent) / (len(order) - i)
+                body = _replay_one(case, arm, cfg, k, a, dest, budget, a.cases.resolve().parent)
+                if not subscribed:
+                    spent += body["lead"]["cost_usd"]
             row = {**head, **body, "workers": {}, "workers_total": {"n": 0, "tokens": dict.fromkeys(
                 ("input", "cache_read", "cache_write", "output", "thinking"), 0), "cost_usd": 0.0}}
             fh.write(json.dumps(row) + "\n")
