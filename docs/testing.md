@@ -8,7 +8,7 @@ superlite has five test layers. Each one covers a different kind of change, and 
 | headless | `SUPERLITE_E2E=1 sl run_tests --fast tests/e2e/test_headless.py` | about $0.10 | the plugin loads in `claude -p`, the SessionStart injection arrives and two run hooks fire |
 | tui | `SUPERLITE_E2E=1 sl run_tests --fast tests/e2e/test_tui.py` | about $0.05 | the interactive-only facts, the agent-summary timer among them (needs `tmux` on PATH) |
 | evals | `scripts/evals.sh` | about $2-4 | eleven cases of real agent work, measured against the baseline |
-| bench | `sl bench run --tier light --reps 1` | model quota | the capability benchmark: ten tasks in sealed copies, compared with `bench/capabilities/baseline.json` |
+| bench | `sl bench run --tier light --reps 1` | model quota | the capability benchmark: the light tier's tasks in sealed copies, compared with `bench/capabilities/baseline.json` |
 
 Every e2e test runs the agent on `--model haiku`, caps turns at 8 or fewer, and runs in an isolated session: no inherited `CLAUDE_CODE_*` or `SUPERLITE_*` session variables, `--setting-sources ""`, `--plugin-dir` set to this repo, stdin from `/dev/null`, and a fresh temporary working directory. One run of the whole e2e layer stays under about $0.30 and 6 minutes. The plain unit suite stays quota-free.
 
