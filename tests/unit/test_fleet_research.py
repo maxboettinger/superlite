@@ -1475,7 +1475,7 @@ def test_write_brief_carries_the_package_review_mode_of_the_batch_config(w, monk
 # #1538: the research rule sits in four skill files.
 
 SK = ROOT_RESEARCH_BASH / "skills"
-RULE = ("A broad or noisy research sweep or finding check (many files, a tree-wide search, web pages) goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section). Read a few known files yourself.")
+RULE = ("A broad or noisy research sweep or finding check (many files, a tree-wide or multi-pass search, web pages) goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section). Read a few known files yourself.")
 
 
 def _read(rel):
@@ -1489,10 +1489,10 @@ def test_rule_in_sdd():
 
 def test_rule_in_using_superlite():
     text = _read("using-superlite/SKILL.md")
-    for s in ("sweeps, noisy reads", "superlite:researcher", "--role research", "file:line"):
+    for s in ("sweeps (2+ Greps too), noisy reads", "superlite:researcher", "--role research", "file:line"):
         assert s in text
     assert "more than 3" not in text  # #1948: sweep and noise guidance, no fixed source count
-    assert ("Coordinator: sweeps, noisy reads: `superlite:researcher`, never `general-purpose` (fleet: `--role research`); few known files: read yourself; cite file:line or URL and section.") in text
+    assert ("Coordinator: sweeps (2+ Greps too), noisy reads: `superlite:researcher`, not `general-purpose` (fleet `--role research`); few known files: read yourself; cite file:line or URL+section.") in text
     assert "**" not in text
     assert len(text) < 1500
 
@@ -1519,7 +1519,7 @@ def test_cut_red_flag_rules_live_elsewhere():
 def test_feature_and_refactor_read_step_names_researcher():
     for rel in ("commands/feature.md", "commands/refactor.md"):
         line = next(ln for ln in (ROOT_RESEARCH_BASH / rel).read_text(encoding="utf-8").splitlines() if ln.startswith("- Read before designing:"))
-        for s in ("a broad sweep (many files, a search across a tree) or a noisy read", "`superlite:researcher`", "never `general-purpose`", "--role research", "file:line",
+        for s in ("a broad sweep (many files, a search across a tree, a search over many files that needs a second pass, Grep included) or a noisy read", "`superlite:researcher`", "never `general-purpose`", "--role research", "file:line",
                   "read a few known files yourself"):
             assert s in line, (rel, s)
 

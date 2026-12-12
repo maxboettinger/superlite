@@ -2891,7 +2891,7 @@ def test_tier_selects_tasks(tmp_path):
 @pytest.mark.skipif(fcntl is None, reason="flock tests need fcntl")
 def test_real_light_tasks():
     got = [t.name for t in bench_run.select_tasks(REPO, {"tier": "light"})]
-    assert got == ["brainstorm-batch", "debug-root", "delegate-research", "plan-lint", "route-build", "route-trivial"]
+    assert got == ["brainstorm-batch", "debug-root", "plan-lint", "route-build", "route-trivial"]  # delegate-research left the tiers (#1973)
 
 
 @pytest.mark.usefixtures("fast_poll")

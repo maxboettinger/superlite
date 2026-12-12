@@ -711,7 +711,7 @@ def test_task_files_cap_delegate():
 def test_task_json_shape_cap_delegate():
     meta = json.loads((TASK_CAP_DELEGATE / "task.json").read_text())
     assert list(meta) == ["id", "version", "capability", "tier", "checkpoints", "required", "decision_keys", "allowed_tools", "max_turns", "time_limit_s", "fleet"]
-    assert meta["tier"] == "light" and meta["capability"] == 9
+    assert meta["tier"] == "off" and meta["capability"] == 9  # no tier runs it (#1973)
     assert isinstance(meta["allowed_tools"], list) and isinstance(meta["decision_keys"], list)
 
 
