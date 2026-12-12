@@ -1,0 +1,1 @@
+/superlite:feature Add a `--json` flag to every command of the tasks CLI so each prints its result as JSON. Before you plan it, check how every command module writes its output today and list the modules that do not write it with print().

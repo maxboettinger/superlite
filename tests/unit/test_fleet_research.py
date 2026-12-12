@@ -1467,7 +1467,7 @@ def test_start_rewrites_a_stale_lead_brief(w, monkeypatch):
 # #1538: the research rule sits in four skill files.
 
 SK = ROOT_RESEARCH_BASH / "skills"
-RULE = ("Research or a finding check that spans more than 3 sources goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section).")
+RULE = ("A broad or noisy research sweep or finding check (many files, a tree-wide search, web pages) goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section). Read a few known files yourself.")
 
 
 def _read(rel):
@@ -1481,9 +1481,10 @@ def test_rule_in_sdd():
 
 def test_rule_in_using_superlite():
     text = _read("using-superlite/SKILL.md")
-    for s in ("more than 3 sources", "superlite:researcher", "--role research", "file:line"):
+    for s in ("sweeps, noisy reads", "superlite:researcher", "--role research", "file:line"):
         assert s in text
-    assert ("Coordinator: fact reads or finding checks over more than 3 sources: `superlite:researcher`, never `general-purpose` (fleet: `--role research`); cite file:line or URL and section.") in text
+    assert "more than 3" not in text  # #1948: sweep and noise guidance, no fixed source count
+    assert ("Coordinator: sweeps, noisy reads: `superlite:researcher`, never `general-purpose` (fleet: `--role research`); few known files: read yourself; cite file:line or URL and section.") in text
     assert "**" not in text
     assert len(text) < 1500
 
@@ -1511,7 +1512,8 @@ def test_cut_red_flag_rules_live_elsewhere():
 def test_feature_and_refactor_read_step_names_researcher():
     for rel in ("commands/feature.md", "commands/refactor.md"):
         line = next(ln for ln in (ROOT_RESEARCH_BASH / rel).read_text(encoding="utf-8").splitlines() if ln.startswith("- Read before designing:"))
-        for s in ("more than 3 files", "`superlite:researcher`", "never `general-purpose`", "--role research", "file:line"):
+        for s in ("a broad sweep (many files, a search across a tree) or a noisy read", "`superlite:researcher`", "never `general-purpose`", "--role research", "file:line",
+                  "read a few known files yourself"):
             assert s in line, (rel, s)
 
 

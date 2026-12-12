@@ -11,7 +11,7 @@ Shorthand: `SUPERLITE` = plugin root, two levels above this skill's "Base direct
 
 **You never edit code or run raw `pytest`; fixes go to fixer agents per `fixing.md`. Never pass `model` to a superlite agent.**
 
-**Rulings, not stalls.** Decide conflicts and plan defects (spec binds); append `Ruling: <decision> - <why> - <cost if wrong>` to `.superlite/progress.md`; a deliverable added, dropped or changed after approval: `Ruling: [scope] <decision> - <why> - <cost if wrong>` (`orchestrator.md` `## Scope rulings`).
+**Rulings, not stalls.** Decide conflicts and plan defects (spec binds; major or uncertain: Stop conditions); append `Ruling: <decision> - <why> - <cost if wrong>` to `.superlite/progress.md`; a deliverable added, dropped or changed after approval: `Ruling: [scope] <decision> - <why> - <cost if wrong>` (`orchestrator.md` `## Scope rulings`).
 
 ## Setup
 
@@ -39,15 +39,14 @@ Dispatched tasks are frozen: keep blocks byte-identical, else lint says `FROZEN:
 flowchart TB
   N[dispatch] --> A{per ready task}
   A -- agent=ID --> M[task message]
-  A -- poll IDS --> Q[relevance poll] --> M
   A -- fresh --> P[prime file] -- READY --> M
   M --> D[DONE reports] --> C[commit_task T.. --dispatch] --> A
 ```
 
 Keep `.superlite/pool.json` (agents: id, tasks, files, context_k, idle_min, busy, current, tier = the line's, T0 haiku). Sending a task sets `busy: true`, `current: Tn` (batch `Tn,Tm`); `commit_task` frees members singly. Never hand-edit pool.json (zsh: quote loop vars; `status`, `path` reserved).
 
-1. `"$SL" dispatch --plan $PLAN --cap 10` prints per ready task: `Tn agent=ID tier=T`, `Tn poll ID,ID tier=T` or `Tn fresh tier=T agent=TYPE`; `Tn` may be a batch `Tn,Tm` (same tier, never critical-path; `--batch 1` turns it off). Tiers come from `config/routing.json` via lint, never overridden (but `routing retry`); agents take only their tier. Start all.
-2. Per line: `agent=ID`: SendMessage it the task. `poll ID,ID`: one SendMessage to each, "Relevance 0-10 for Tn (files, consumes)? Reply `score: N - reason`"; next turn highest wins (tie: least `context_k`). `fresh tier=T agent=TYPE`: Agent TYPE with the message "Read <abs>/.superlite/prime.md, then reply READY" (haiku: `prime-haiku.md`); never paste the prime; send the task only after its reply `READY`, then `"$SL" pool add ID --tier T --current Tn`. Idle: `"$SL" pool busy ID Tn[,Tm]` (batch: `pool add --current Tn,Tm`). `evict=ID` (stderr): drop it. `dispatch` never offers a busy agent or one past `routing.json` limits. Stderr `unstable=Tn <reason>; rerun sl plan_tools lint --stable`: patch, re-lint; a FIX task held only by `depends on unstable <ids>` is offered once those ids are committed.
+1. `"$SL" dispatch --plan $PLAN --cap 10` prints per ready task: `Tn agent=ID tier=T` or `Tn fresh tier=T agent=TYPE` (tie: least `context_k`); `Tn` may be a batch `Tn,Tm` (same tier, never critical-path; `--batch 1` turns it off). Tiers come from `config/routing.json` via lint, never overridden (but `routing retry`); agents take only their tier. Start all.
+2. Per line: `agent=ID`: SendMessage it the task. `fresh tier=T agent=TYPE`: Agent TYPE with the message "Read <abs>/.superlite/prime.md, then reply READY" (haiku: `prime-haiku.md`); never paste the prime; send the task only after its reply `READY`, then `"$SL" pool add ID --tier T --current Tn`. Idle: `"$SL" pool busy ID Tn[,Tm]` (batch: `pool add --current Tn,Tm`). `evict=ID` (stderr): drop it. `dispatch` never offers a busy agent or one past `routing.json` limits. Stderr `unstable=Tn <reason>; rerun sl plan_tools lint --stable`: patch, re-lint; a FIX task held only by `depends on unstable <ids>` is offered once those ids are committed.
 3. Task message (batch: one message, in order): heading, `SUPERLITE=<abs plugin root>`, `PLAN=<abs plan path>`, `ROOT=<abs run root>`, "your task text: `<abs sl> task Tn --plan PLAN`", Owns and files not to touch, Review Focus categories, rulings and interface names (a fake returns the producer's `e.g.` examples), the literal absolute `sl` path (no `$SL`), verify command (batch: one per member, each with its own `--task Tn` and PATHS, run on its own: `<abs sl> run_tests --fast PATHS --task Tn --background` (or `--affected` for `--fast PATHS`), then run the printed `wait:` line in the foreground (never as a background command) and end the turn only after it reports), "before DONE remove what you created (simulators, build folders, temp files)", and for haiku the full task block instead of `task`, and "reply in at most 200 words: status DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED, files, test result, `Red run:` line, open questions".
 4. Record DONE tasks in one call (hidden checkpoints; `sl autocommit on`: real): `"$SL" commit_task T3 T5 --plan $PLAN --dispatch` commits each task's files, prints `Tn <sha>`, `Tn FAILED` or `Tn: no change since its last checkpoint <sha>` (one task: the SHA), then `next:`/dispatch lines. FAILED (unowned files, syntax/import): send it back. DONE_WITH_CONCERNS: fix correctness ones first. NEEDS_CONTEXT: answer. BLOCKED: log it; Sonnet (also red after DONE, before commit): `pool remove ID`, `routing retry --task Tn` once, else a fixer a tier up. A haiku miss (NEEDS_CONTEXT, BLOCKED, red): `routing miss --task Tn`; no Haiku retry. Act on `next:` lines. Human step: `"$SL" hold Tn --reason R`, `--release Tn`. A task touching another task's file: `commit_task Tn --also F --ruling "..."`; it then owns it for the run (several: the first). A file granted to running Tn outside its Owns: register it now, `commit_task Tn --claim F --ruling TEXT` (or `run_tests --task Tn --also F`); commit Tn at DONE (that `next:` waits); other trees hold F at base till then.
 5. `commit_task` starts `probe_run --commit` and, per fully committed seam, `pt_review contract --seam` in the background. A pass logs `verified`; a mismatch is an incident (`fixing.md`).
@@ -72,7 +71,7 @@ flowchart LR
 - Every test run is `run_tests ... --background`; wait in Final review 2 and 5.
 - Re-record snapshot references: `run_tests --task Tn --record --fast PATHS` (in Tn's tree, copied back).
 - `run_tests`, `dispatch` refuse below 20 GB free (warn below 50): `"$SL" trees clean`.
-- Research or a finding check that spans more than 3 sources goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section).
+- A broad or noisy research sweep or finding check (many files, a tree-wide search, web pages) goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section). Read a few known files yourself.
 
 ## Final review
 
@@ -101,9 +100,9 @@ Green: freeze. Archive `incidents.jsonl`, `progress.md` by the plan. Run `"$SL" 
 
 ## Stop conditions
 
-Ask only for an irreversible, destructive, security-sensitive or outward step (merge, push, publish), or a plan so broken all paths are guesses.
+Ask only for an irreversible, destructive, security-sensitive or outward step (merge, push, publish), a major or uncertain decision, or a plan so broken all paths are guesses.
 
-**AI orchestrator** (`sl orchestrator status`; also user away, "decide yourself"): never end your turn to wait, except a budget pause after the one extension. Take the safe path: defer outward or destructive actions, read a broken plan conservatively, record the ruling and the deferral. **Human orchestrator**: nothing is built, dispatched or written but the review plan before the human's approving reply; ask in plain text, end the turn, then `"$SL" orchestrator approve --review PATH` and the machine plan; `lint --stable`, `dispatch`, `wave0`, `build_prime` refuse before (`orchestrator.md`).
+**AI orchestrator** (`sl orchestrator status`; also user away, "decide yourself"): never end your turn to wait, except a budget pause after the one extension. A major or uncertain decision: `AskUserQuestion` at the next step boundary, recommendation first; user away or no answer: hold its tasks, report it unruled. Take the safe path: defer outward or destructive actions, read a broken plan conservatively, record the ruling and the deferral. **Human orchestrator**: nothing is built, dispatched or written but the review plan before the human's approving reply; ask in plain text, end the turn, then `"$SL" orchestrator approve --review PATH` and the machine plan; `lint --stable`, `dispatch`, `wave0`, `build_prime` refuse before (`orchestrator.md`).
 
 ## Red flags
 

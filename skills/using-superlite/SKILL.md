@@ -16,7 +16,7 @@ Skills (`superlite:`): build `brainstorming`, plan `writing-plans`, bug `systema
 
 `<skill-dir>/../subagent-driven-development/scripts/sl <tool>`, never `python`.
 
-Coordinator: fact reads or finding checks over more than 3 sources: `superlite:researcher`, never `general-purpose` (fleet: `--role research`); cite file:line or URL and section.
+Coordinator: sweeps, noisy reads: `superlite:researcher`, never `general-purpose` (fleet: `--role research`); few known files: read yourself; cite file:line or URL and section.
 
 Superlite broke/unclear? `sl feedback add --kind bug|slow|unclear|repeat|idea "<what, where, expected>"`; don't fix mid-task.
 Other harness: `references/<harness>-tools.md`, `agents/*.md`.

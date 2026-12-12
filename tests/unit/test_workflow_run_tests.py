@@ -948,27 +948,27 @@ def assign(tmp_path, task, agents):
     assert r.returncode == 0, r.stderr
     return r.stdout.strip(), r.stderr
 
-def test_assign_known_match_and_tie_polls(tmp_path):
+def test_assign_known_match_and_tie_takes_least_context(tmp_path):
     a1 = {"id": "a1", "tasks": ["T1"], "context_k": 30, "idle_min": 5}
     a2 = {"id": "a2", "tasks": ["T4"], "context_k": 30, "idle_min": 5}
     assert assign(tmp_path, "T3", [a1, a2])[0] == "agent=a1"   # built a dependency: +5
     # equal scores: both built a dependency
     b1 = {"id": "b1", "tasks": ["T1"], "context_k": 20}
     b2 = {"id": "b2", "tasks": ["T2"], "context_k": 20}
-    assert assign(tmp_path, "T3", [b1, b2])[0] == "poll"
-    # no signal at all
-    c1 = {"id": "c1", "tasks": ["T4"], "context_k": 10}
+    assert assign(tmp_path, "T3", [b1, b2])[0] == "agent=b1"  # equal context: the first in pool order (#1949)
+    # no signal at all: the least context_k wins, no relevance poll
+    c1 = {"id": "c1", "tasks": ["T4"], "context_k": 30}
     c2 = {"id": "c2", "tasks": ["T5"], "context_k": 10}
-    assert assign(tmp_path, "T3", [c1, c2])[0] == "poll"
+    assert assign(tmp_path, "T3", [c1, c2])[0] == "agent=c2"
 
 def test_assign_file_and_package_scores(tmp_path):
     # T6 owns src/main.py: a1 read it (+3, +1 package); a2 only shares the package (+1)
     a1 = {"id": "a1", "tasks": [], "files": ["src/main.py"]}
     a2 = {"id": "a2", "tasks": [], "files": ["src/other.py"]}
     assert assign(tmp_path, "T6", [a1, a2])[0] == "agent=a1"
-    # margin below 3 polls: +3 file vs +1 package gives 4 vs 1 -> margin 3 wins, 2 vs 1 polls
+    # margin below 3 is a tie: +3 file vs +1 package gives 4 vs 1 -> margin 3 wins; 1 vs 1 goes to the first (equal context)
     a3 = {"id": "a3", "tasks": [], "files": ["src/x.py"]}
-    assert assign(tmp_path, "T6", [a2, a3])[0] == "poll"
+    assert assign(tmp_path, "T6", [a2, a3])[0] == "agent=a2"
 
 def test_assign_eligibility_and_busy(tmp_path):
     full = {"id": "full", "tasks": ["T1"], "context_k": 70}            # 70 + 15 > 80

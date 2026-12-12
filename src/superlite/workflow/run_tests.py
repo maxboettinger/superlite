@@ -42,7 +42,7 @@ now passes (`resolution` `fixed`, as `sl incident resolve` writes it); a green `
 no results logs one `no-result` incident (so does a non-Python run that prints no test count: `no tests ran:`). A `--fast` path that does not exist (node suffix `::` ignored) is a usage error: exit 2, `test path not found`, no incident; a `--fast` value with spaces is split into paths unless it is one existing path; a missing `.py` path counts too when the test-cmd.json command is pytest; the built-in pytest runner refuses an existing non-`.py` path (exit 2, no incident); an xcsift JSON summary places each failure at its file and line. A pytest exit 4 (pytest's usage error) is a usage error too: exit 2, `pytest usage error (exit 4): <pytest's ERROR: line> (cwd C)`, no incident (#1173). A Node project without `node_modules` is refused the same way
 (exit 2, `node_modules missing in <dir>: run <install> first`, no incident); in an isolated `--task` tree the root's and each workspace package's `node_modules` are symlinked in first (relative link, no setup command; a `maxapp remote` command gets no link and loses earlier ones, #1419), and the guard checks the tree. Appends
 a `tests` line to the progress ledger. On every run it also writes
-`.superlite/test-summary.json` (--summary), the file `pt_review packet` reads:
+`.superlite/test-summary.json` (--summary), the file `plan_tools packet` reads:
 `{"passed": N, "failed": N, "skipped": N, "seconds": S, "mode": "fast|full",
 "failures": ["file::test: message", ...], "skipped_tests": ["file::test", ...],
 "files": {"file": [passed, failed], ...}, "started": EPOCH}` (the background pointer also records `"mode"`)
@@ -2161,7 +2161,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--log", default=None, help="incident log (default <state folder>/incidents.jsonl)")
     ap.add_argument("--ledger", default=None, help="checkpoint ledger (default <state folder>/progress.md)")
     ap.add_argument("--summary", default=None,
-                    help="test summary JSON for pt_review packet (default <state folder>/test-summary.json)")
+                    help="test summary JSON for plan_tools packet (default <state folder>/test-summary.json)")
     ap.add_argument("-m", "--marker", default=None, metavar="EXPR", help="pytest marker expression (a fast run; a test-cmd.json pytest command gets it appended)")
     ap.add_argument("--background", action="store_true",
                     help="start a detached run, print `summary: <path>`, exit 0")

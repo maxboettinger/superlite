@@ -5157,6 +5157,7 @@ def test_task_tree_ensure_leaves_link(prepo, sess):
 
 def test_refused_state_folder_keeps_ensure_output(prepo, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(core_state, "PLUGIN_SKILLS", tmp_path / "plugin" / "skills")
+    monkeypatch.chdir(tmp_path)  # ensure records worktree.json in ./.superlite; never the repo's (#1961)
     for v in list(os.environ):
         if v.startswith(("SUPERLITE_", "CLAUDE_")):
             monkeypatch.delenv(v)

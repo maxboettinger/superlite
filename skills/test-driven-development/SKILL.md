@@ -7,7 +7,7 @@ description: Use when implementing any feature or bugfix, before writing impleme
 
 Write the test first. Watch it fail. Write the minimum code to pass. No production code without a failing test that demands it.
 
-If you wrote code before the test, delete it and restart from the test. Do not keep it as "reference".
+If you wrote code before the test, write the test now and prove it fails without that code (undo the change or run the test against the parent commit), then restore the code.
 
 ## Seams
 
@@ -50,14 +50,6 @@ Every fix to code a test runs gets a regression test that fails first: reproduce
 ## Exceptions
 
 Throwaway prototypes, generated code and pure configuration need no test-first. If unsure whether it applies, it does.
-
-## Red flags: stop and restart from the test
-
-- Code written before the test.
-- The test passed on its first run, and it is not a regression guard you saw fail on purpose.
-- "I'll add tests after", "too simple to test", "just this once".
-- Several behaviors implemented before any test ran.
-- All tests written first, then all the code (horizontal slicing): those tests check an imagined shape, not the behavior the code ends up with.
 
 ## Done checklist
 

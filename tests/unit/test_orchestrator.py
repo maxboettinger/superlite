@@ -1775,7 +1775,7 @@ def test_skills_mention_both_phases_and_the_hard_rule():
 
 
 SDD_SKILL = REPO / "skills" / "subagent-driven-development" / "SKILL.md"
-SDD_CAP = 13500  # the one size cap of the SDD SKILL.md, with headroom (#555); other tests pin phrases, never its size
+SDD_CAP = 13650  # the one size cap of the SDD SKILL.md, with headroom (#555); other tests pin phrases, never its size
 # Every phrase another test pins in the SDD SKILL.md, so a trim fails here first (#555).
 # A test that pins a new SKILL.md phrase adds it here too.
 SDD_PINNED = (
@@ -1787,7 +1787,8 @@ SDD_PINNED = (
     "prints `Tn <sha>`, `Tn FAILED` or `Tn: no change since its last checkpoint <sha>` (one task: the SHA)",
     "`depends on unstable <ids>`", "once those ids are committed",
     "Dispatched tasks are frozen: keep blocks byte-identical, else lint says `FROZEN:` (restore them). `MISSED TARGET:` warns",
-    "Ask only for an irreversible, destructive, security-sensitive or outward step (merge, push, publish), or a plan so broken all paths are guesses.",
+    "Ask only for an irreversible, destructive, security-sensitive or outward step (merge, push, publish), a major or uncertain decision, or a plan so broken all paths are guesses.",
+    "A major or uncertain decision: `AskUserQuestion` at the next step boundary, recommendation first; user away or no answer: hold its tasks, report it unruled.",
     "--for-review", "--package", "review: Tn", "--full", "review:", "--dismiss",
     "uses that run's summary",
     "  G[all tasks reviewed + committed] --> ST[run_tests --full, wait]\n  ST --> PK[packet from its summary]\n",
@@ -1813,7 +1814,7 @@ SDD_PINNED = (
     "(or `--affected` for `--fast PATHS`)",
     "a deliverable added, dropped or changed after approval: `Ruling: [scope] <decision> - <why> - <cost if wrong>` (`orchestrator.md` `## Scope rulings`).",
     "clean committed tree", "autocommit apply", "autocommit off", "--trailer", "commits the archives", "`stamp:`", "commit nothing after",
-    "never report DONE with uncommitted work", "`status`, `path` reserved", "never critical-path", "never overridden", "tie: least `context_k`",
+    "never report DONE with uncommitted work", "`status`, `path` reserved", "never critical-path", "never overridden", "(tie: least `context_k`)",
     "hidden checkpoints", "`sl autocommit on`: real", "incident (`fixing.md`)", "refuse before (`orchestrator.md`)", "off the default branch",
     "between `\"$SL\" format_edit start` and `format_edit restore`", "(it undoes edits outside the run's files)",
     "then `run_tests --base-skips` if it skipped tests.",
@@ -4735,8 +4736,9 @@ def test_no_cross_tier_assignment(tmp_path):
     p = routing_plan(tmp_path, [task("T1", False, 3), task("T2", False, 3)], [], name="poll.md")
     agents = [{"id": "s1", "tier": "sonnet", "tasks": []}, {"id": "s2", "tier": "sonnet", "tasks": []}, {"id": "h1", "tier": "haiku", "tasks": []}]
     d, _ = run_dispatch(tmp_path, p, agents)
-    polls = [v for v in d.values() if v.startswith("poll")]
-    assert polls and all("h1" not in v for v in polls)  # poll only among the same tier
+    ties = [v for v in d.values() if v.startswith("agent=")]
+    assert ties and all("h1" not in v for v in ties)  # a tie resolves only among the same tier (#1949: no poll)
+    assert not [v for v in d.values() if v.startswith("poll")]
 
 
 @pytest.mark.parametrize("agents,expect", [
@@ -5755,12 +5757,12 @@ def test_dispatch_never_gives_one_agent_two_tasks(tmp_path):
     assert lines[0] == ["T2", "agent=a1"] and dict(lines)["T5"] == "fresh"
 
 
-def test_dispatch_poll_lists_candidates_and_evicts(tmp_path):
+def test_dispatch_tie_takes_first_least_context_and_evicts(tmp_path):
     agents = [{"id": "b1", "tasks": ["T1"], "context_k": 20}, {"id": "b2", "tasks": ["T2"], "context_k": 20},
               {"id": "old", "tasks": [], "idle_min": 99}, {"id": "busy", "tasks": [], "busy": True, "current": "T4"}]
     lines, err = sf_dispatch(tmp_path, agents, "--committed", "T1,T2", "--batch", "1")
     d = dict(lines)
-    assert "T4" not in d and d["T3"] == "poll b1,b2"  # T4 runs per the busy agent's `current`; both built a dependency
+    assert "T4" not in d and d["T3"] == "agent=b1"  # T4 runs per the busy agent's `current`; both built a dependency, equal context: first (#1949)
     assert "evict=old idle over 50 min" in err and "evict=busy" not in err
 
 
@@ -5779,14 +5781,14 @@ def test_dispatch_depends_only_on_the_copied_plans_superlite(tmp_path):
     assert "T0" in [t for t, _ in sf_dispatch(tmp_path, [])[0]]
 
 
-def test_dispatch_keeps_failed_task_running_and_reserves_polled_agents(tmp_path):
+def test_dispatch_keeps_failed_task_running_and_reserves_tie_winners(tmp_path):
     # a1 reported T2 FAILED: busy is false, but `current` stays until T2 is committed
     a1 = {"id": "a1", "tasks": [], "files": ["src/b.py"], "current": "T2"}
     d = dict(sf_dispatch(tmp_path, [a1, {"id": "a2", "tasks": [], "files": ["pkg/f.py"]}], "--batch", "1")[0])
     assert "T2" not in d and d["T5"] == "agent=a2" and all("a1" not in v for v in d.values())
-    # T2 (longest) ties b1/b2 on the package point and polls both; T5 must not reuse them
+    # T2 (longest) ties b1/b2 on the package point and takes b1 (equal context: first); b2 stays free for one other task (#1949)
     d = dict(sf_dispatch(tmp_path, [{"id": "b1", "tasks": [], "files": ["src/x.py"]}, {"id": "b2", "tasks": [], "files": ["src/y.py"]}], "--batch", "1")[0])
-    assert d["T2"] == "poll b1,b2" and d["T5"] == "fresh"
+    assert d["T2"] == "agent=b1" and d["T5"] == "fresh" and list(d.values()).count("agent=b2") == 1
 
 
 def sf_repo(tmp_path):

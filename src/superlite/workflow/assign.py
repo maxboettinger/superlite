@@ -3,9 +3,10 @@
 
     assign.py --task Tn --pool .superlite/pool.json [--plan P]
 
-stdout is one word: `agent=<id>` (clear winner), `poll` (tie or no signal, ask
-the eligible idle agents), or `fresh` (no eligible idle agent). Ineligible
-agents are listed on stderr as `evict=<id> <reason>`.
+stdout is one word: `agent=<id>` (the clear winner; on a tie or no signal the
+eligible idle agent with the least context_k, then the first in pool order), or
+`fresh` (no eligible idle agent). Ineligible agents are listed on stderr as
+`evict=<id> <reason>`.
 
 pool.json: {"plan": "path (optional)", "agents": [{"id": "a1",
   "tasks": ["T1"], "files": ["src/x.py"], "context_k": 30, "idle_min": 5,
@@ -93,17 +94,27 @@ def score(agent: Mapping[str, Any], task_id: str, deps: Iterable[str], owns: Seq
     return s
 
 
-def decide(scores: Mapping[str, int]) -> str:
-    """scores: {id: score} of eligible agents -> 'agent=<id>' | 'poll' | 'fresh'."""
-    if not scores:
-        return "fresh"
+def clear_winner(scores: Mapping[str, int]) -> str | None:
+    """The agent whose score leads by at least MARGIN, else None (a tie or no signal)."""
     ranked = sorted(scores.values(), reverse=True)
-    top = ranked[0]
+    top = ranked[0] if ranked else 0
     second = ranked[1] if len(ranked) > 1 else 0
     if top > 0 and top - second >= MARGIN:
-        winner = [k for k, v in scores.items() if v == top][0]
-        return f"agent={winner}"
-    return "poll"
+        return [k for k, v in scores.items() if v == top][0]
+    return None
+
+
+def decide(scores: Mapping[str, int], context_k: Mapping[str, float] | None = None) -> str:
+    """scores: {id: score} of eligible agents -> 'agent=<id>' | 'fresh'. A tie or no signal goes to the least
+    context_k (ties: the first in `scores` order), so no relevance poll costs a turn (#1949)."""
+    if not scores:
+        return "fresh"
+    winner = clear_winner(scores)
+    if winner is None:
+        ctx = context_k or {}
+        ids = list(scores)
+        winner = ids[min(range(len(ids)), key=lambda i: (float(ctx.get(ids[i], 0)), i))]
+    return f"agent={winner}"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -139,7 +150,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"evict={agent['id']} {why}", file=sys.stderr)
             continue
         scores[agent["id"]] = score(agent, a.task, deps, owns, info)
-    print(decide(scores))
+    print(decide(scores, {ag["id"]: float(ag.get("context_k", 0)) for ag in pool.get("agents", [])}))
     return 0
 
 

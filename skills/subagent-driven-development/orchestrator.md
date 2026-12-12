@@ -10,8 +10,8 @@ When someone asks superlite to create something, it first settles who orchestrat
   machine plan from it (header `**Review plan:** <path>`), `schedule --insert`, `lint --stable`, dispatch.
 - **AI orchestrator:** does everything itself (plan, lint, dispatch, rulings). While planning it asks one batch of major or
   uncertain decisions (brainstorming step 2; minor and medium ones are rulings; none when unattended). After the first
-  dispatch it never stops to ask, except for the
-  destructive, outward-facing or security-sensitive actions in the SDD "Stop conditions".
+  dispatch it stops only for the destructive, outward-facing or security-sensitive actions and the major or
+  uncertain decisions in the SDD "Stop conditions".
 
 ## The question (brainstorming, once)
 One single-choice question, in the same `AskUserQuestion` call as brainstorming's other open questions (up to 4 per call):
@@ -71,6 +71,6 @@ Every prompt file under `bench/` (`prompt*.md`, `tasks/*/prompt*.md`) ends with 
 ## Proposed, not built: a hook (owned by the hooks session)
 A PreToolUse hook on `AskUserQuestion` that, when `.superlite/orchestrator.json` says `ai`, denies the call with
 `AI orchestrator: decide yourself, record a Ruling` unless the question's text names a destructive, outward-facing
-(push, merge, publish) or security-sensitive action. It should allow the call when the file is absent or says `human`,
+(push, merge, publish) or security-sensitive action, or a major or uncertain decision. It should allow the call when the file is absent or says `human`,
 log each denial as an incident `kind: rule-block`, and also deny a Bash call of `sl orchestrator approve` unless an
 `AskUserQuestion` answer was received earlier in the session.
