@@ -76,16 +76,48 @@ def _git_root(log: Path) -> Path | None:
     return None
 
 
+def _read_snapshot(log: str | Path) -> list[dict[str, Any]]:
+    """Single-pass snapshot of valid incident rows (JSON objects with `file`, `line` coerced to int defaulting to 0), matching ledger.read_incidents."""
+    path = Path(log)
+    if not path.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and "file" in e:
+            row = dict(e)
+            row["file"] = _norm(row.get("file", ""))
+            try:
+                row["line"] = int(row.get("line") or 0)
+            except (TypeError, ValueError):
+                row["line"] = 0
+            out.append(row)
+    return out
+
+
 class _View:
     """The log as the packet and `finish` read it (#1506): paths normalized against the git top, open entries by
     pt_review.open_entries against the run summaries beside the log, and the newest logged entry per location."""
 
-    def __init__(self, log: str | Path, pt_review: ModuleType) -> None:
+    def __init__(self, log: str | Path, pt_review: ModuleType, raw_entries: list[dict[str, Any]] | None = None) -> None:
         path = Path(log)
         top = _git_root(path)
         self.root = top or path.parent.parent  # outside git, the log folder's parent
         self.pt = pt_review
-        entries = [e for e in pt_review.read_incidents(path, self.root) if e.get("kind") != "verified"]  # a `verified` entry is no incident
+        if raw_entries is None:
+            entries = [e for e in pt_review.read_incidents(path, self.root) if e.get("kind") != "verified"]  # a `verified` entry is no incident
+        else:
+            entries = [
+                {**e, "file": pt_review.norm_path(self.root, _norm(e["file"]))}
+                for e in raw_entries
+                if e.get("kind") != "verified"
+            ]
         try:
             runs = [pt_review.norm_summary(r, self.root) for r in pt_review.run_summaries(path.parent / "test-summary.json")]
         except (OSError, TypeError, ValueError, AttributeError):  # an unreadable summary means no runs
@@ -101,7 +133,8 @@ class _View:
             pass
         self.opened = pt_review.open_entries(entries, runs)
         self.logged: dict[tuple[str, int], dict[str, Any]] = {}  # location -> its newest entry, as logged
-        for e in _read(path):
+        src = _read(path) if raw_entries is None else raw_entries
+        for e in src:
             if e.get("kind") != "verified":
                 try:
                     self.logged[(pt_review.norm_path(self.root, _norm(e["file"])), int(e["line"] or 0))] = e  # a later entry overwrites
@@ -200,14 +233,26 @@ def cmd_hotspots(a: argparse.Namespace) -> int:
     return 0
 
 
+def _fmt_counts(c: Counter[str]) -> str:
+    return ", ".join(f"{k}={v}" for k, v in sorted(c.items()))
+
+
+def _fmt_top_files(c: Counter[str], limit: int = 10) -> str:
+    return ", ".join(f"{k}={v}" for k, v in sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[:limit])
+
+
 def cmd_summary(a: argparse.Namespace) -> int:
-    entries = _read(a.log)
-    print(f"total: {len(entries)}")
-    for name in ("kind", "resolution"):
-        c = Counter(e.get(name, "-") for e in entries)
-        print(f"{name}: " + ", ".join(f"{k}={v}" for k, v in sorted(c.items())))
-    c = Counter(_norm(e["file"]) for e in entries)
-    print("files: " + ", ".join(f"{k}={v}" for k, v in c.most_common(10)))  # most_common(10)
+    pt_review = importlib.import_module("superlite.orchestrator.ledger")
+    raw = _read_snapshot(a.log)
+    view = _View(a.log, pt_review, raw_entries=raw)
+    print(f"total: {len(raw)}")
+    print(f"open: {len(view.opened)}")
+    print("kind: " + _fmt_counts(Counter(str(e.get("kind") or "unknown") for e in view.opened)))
+    print("resolution: " + _fmt_counts(Counter(str(e.get("resolution") or "open") for e in view.opened)))
+    print("files: " + _fmt_top_files(Counter((_norm(e["file"]) or "-") for e in view.opened)))
+    print("historical_kind: " + _fmt_counts(Counter(str(e.get("kind") or "unknown") for e in raw)))
+    print("historical_resolution: " + _fmt_counts(Counter(str(e.get("resolution") or "-") for e in raw)))
+    print("historical_files: " + _fmt_top_files(Counter((_norm(e["file"]) or "-") for e in raw)))
     return 0
 
 

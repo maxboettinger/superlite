@@ -3428,7 +3428,7 @@
    {
     "step": "sl incident summary",
     "exit": 0,
-    "stdout": "total: 1\nkind: flaky=1\nresolution: -=1\nfiles: src/a.py=1\n",
+    "stdout": "total: 1\nopen: 0\nkind: \nresolution: \nfiles: \nhistorical_kind: flaky=1\nhistorical_resolution: -=1\nhistorical_files: src/a.py=1\n",
     "stderr": ""
    },
    {
@@ -3447,7 +3447,7 @@
    {
     "step": "sl incident summary",
     "exit": 0,
-    "stdout": "total: 0\nkind: \nresolution: \nfiles: \n",
+    "stdout": "total: 0\nopen: 0\nkind: \nresolution: \nfiles: \nhistorical_kind: \nhistorical_resolution: \nhistorical_files: \n",
     "stderr": ""
    }
   ],

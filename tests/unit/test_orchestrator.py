@@ -1504,6 +1504,84 @@ def test_real_packet_before_and_after_resolve(irepo):
     assert f"{IFILE}:5" not in packet_section1(irepo, log)
 
 
+# ---- #2009: `sl incident summary` counts effective open incidents and retains historical totals ----
+def _summary_map(log: Path, cwd: Path) -> dict[str, str]:
+    cp = run(INCIDENT, "summary", "--log", log, cwd=cwd)
+    assert cp.returncode == 0, cp.both
+    return dict(ln.split(": ", 1) for ln in cp.out.splitlines())
+
+
+def test_summary_2009_superseded_red_runs_agree_with_resolve(irepo):
+    sl = irepo / ".superlite"
+    log = sl / "incidents.jsonl"
+    t0 = time.time() - 100
+    rows = [{"file": IFILE, "line": 2, "agent": "run_tests", "kind": "test-failure",
+             "context": f"{IFILE}::test_x failed", "resolution": "open", "epoch": t0 + i} for i in range(4)]
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    before = log.read_text(encoding="utf-8")
+    write_summary(sl, t0 + 20)
+    m = _summary_map(log, irepo)
+    assert m["total"] == "4" and m["open"] == "0"
+    assert m["kind"] == "" and m["resolution"] == "" and m["files"] == ""
+    assert m["historical_kind"] == "test-failure=4"
+    assert m["historical_resolution"] == "open=4"
+    assert m["historical_files"] == f"{IFILE}=4"
+    assert log.read_text(encoding="utf-8") == before  # log never rewritten
+    cp = rresolve(log, "--kind", "test-failure", "--ruling", "clear")
+    assert cp.returncode == 2 and "none is open" in cp.err
+
+
+def test_summary_2009_resolved_reopened_unresolved_and_verified(irepo):
+    sl = irepo / ".superlite"
+    log = sl / "incidents.jsonl"
+    t0 = time.time() - 100
+    # 1) Explicitly resolved incident
+    iput(log, kind="exception", resolution="open", epoch=t0)
+    assert rresolve(log, "--file", IFILE, "--line", 5, "--ruling", "fixed").returncode == 0
+    m = _summary_map(log, irepo)
+    assert m["total"] == "2" and m["open"] == "0" and m["resolution"] == ""
+    assert "open=1" in m["historical_resolution"] and "resolved=1" in m["historical_resolution"]
+    assert rresolve(log, "--kind", "exception", "--ruling", "again").returncode == 2
+    # 2) Reopened + current unresolved (partial + omitted resolution) + verified row
+    now = time.time()
+    iput(log, kind="exception", resolution="partial", epoch=now + 10)
+    iput(log, line=9, kind="test-failure", agent="run_tests", context=f"{IFILE}::test_x failed", resolution="", epoch=now + 20)
+    iput(log, line=0, kind="verified", resolution="", epoch=now + 25)
+    m = _summary_map(log, irepo)
+    assert m["total"] == "5" and m["open"] == "2"
+    assert m["kind"] == "exception=1, test-failure=1"
+    assert m["resolution"] == "open=1, partial=1"
+    assert m["files"] == f"{IFILE}=2"
+    assert "verified=1" in m["historical_kind"] and "verified" not in m["kind"]
+    cp = rresolve(log, "--kind", "test-failure", "--ruling", "clear")
+    assert cp.returncode == 0 and "closed 1 of kind test-failure" in cp.out
+    m2 = _summary_map(log, irepo)
+    assert m2["open"] == "1" and m2["kind"] == "exception=1" and m2["resolution"] == "partial=1"
+
+
+def test_summary_2009_single_snapshot_row_without_line_and_stale_pointer_order(irepo):
+    sl = irepo / ".superlite"
+    log = sl / "incidents.jsonl"
+    t0 = time.time() - 100
+    # Row without `line` field must count in both total and open (open <= total)
+    log.write_text(json.dumps({"file": IFILE, "context": "no line key", "kind": "flaky", "epoch": t0}) + "\n", encoding="utf-8")
+    m = _summary_map(log, irepo)
+    assert m["total"] == "1" and m["open"] == "1" and int(m["open"]) <= int(m["total"])
+    # Stale .latest pointing to older failed bg full run must not hide newer passing fg full run for incident staleness
+    log.write_text(json.dumps({"file": IFILE, "line": 2, "agent": "run_tests", "kind": "test-failure",
+                               "context": f"{IFILE}::test_x failed", "resolution": "open", "epoch": t0}) + "\n", encoding="utf-8")
+    bg = sl / "test-summary-20261212T100000-1-abcdef.json"
+    bg.write_text(json.dumps({"started": t0 + 5, "mode": "full", "passed": 0, "failed": 1, "skipped": 0,
+                              "files": {IFILE: [0, 1]}, "failures": [f"{IFILE}::test_x: boom"]}), encoding="utf-8")
+    (sl / "test-summary.latest").write_text(json.dumps({"id": "bg1", "summary": str(bg), "started": t0 + 5, "mode": "full"}), encoding="utf-8")
+    fg = {"started": t0 + 20, "mode": "full", "passed": 1, "failed": 0, "skipped": 0, "files": {IFILE: [1, 0]}, "failures": []}
+    (sl / "test-summary.json").write_text(json.dumps(fg), encoding="utf-8")
+    (sl / "test-summary-full.json").write_text(json.dumps(fg), encoding="utf-8")
+    m2 = _summary_map(log, irepo)
+    assert m2["open"] == "0" and m2["total"] == "1"
+    assert rresolve(log, "--kind", "test-failure", "--ruling", "clear").returncode == 2
+
+
 def test_absolute_only_spelling_is_kept_by_a_relative_resolve(irepo):
     absolute = str(root_of(irepo) / IFILE)
     log = irepo / ".superlite" / "incidents.jsonl"
