@@ -1507,8 +1507,7 @@ def test_cut_red_flag_rules_live_elsewhere():
     """The four red-flag rows cut from SDD: each rule keeps a home."""
     sdd = _read("subagent-driven-development/SKILL.md")
     step2 = next(ln for ln in sdd.splitlines() if ln.startswith("2. Per line:"))
-    assert "reply READY" in step2 and "never paste the prime" in step2
-    assert "only after its reply `READY`" in step2
+    assert "then do this task:" in step2 and "never paste the prime" in step2  # #1962: no READY turn
     assert "never offers a busy agent" in step2
     step4 = next(ln for ln in sdd.splitlines() if ln.startswith("4. Record DONE tasks"))
     assert "commit_task T3 T5 --plan $PLAN --dispatch" in step4

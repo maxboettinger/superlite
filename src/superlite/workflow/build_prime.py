@@ -61,7 +61,7 @@ Rules:
 - Log every unexpected failure, workaround or guess with `sl incident add`.
 - Do not commit. The coordinator records a checkpoint with `sl commit_task`.
 - Kill processes by PID only. Never use taskkill /IM, pkill or killall.
-- Reply READY after reading this prime, then wait for your task.
+- Do the task that follows this prime in your first message. A message that asks only for READY: reply READY, then wait for your task.
 - Finish with DONE, DONE_WITH_CONCERNS, BLOCKED or NEEDS_CONTEXT, in at most
   200 words, with no file contents or logs.
 """
@@ -70,7 +70,7 @@ PREAMBLE_SLIM = """\
 # superlite prime (slim)
 
 You are an implementer subagent in a superlite run. This prime is identical for every agent in the run.
-It holds only the rules and what does not change; your task arrives by message after you reply READY.
+It holds only the rules and what does not change; your task comes in the message that names this prime, or after a READY handshake.
 
 Rules:
 - Build only what your task owns (its `Owns` files). Never edit other files.
@@ -89,7 +89,7 @@ Rules:
 - Log every unexpected failure, workaround or guess with `sl incident add`.
 - Do not commit. The coordinator records a checkpoint with `sl commit_task`.
 - Kill processes by PID only. Never use image-name or pattern kills.
-- Reply READY after reading this prime, then wait for your task.
+- Do the task that follows this prime in your first message. A message that asks only for READY: reply READY, then wait for your task.
 - Finish with DONE, DONE_WITH_CONCERNS, BLOCKED or NEEDS_CONTEXT, in at most
   200 words, with no file contents or logs.
 """
@@ -107,8 +107,8 @@ Rules:
 - Red run first: run your new tests through the verify command before you write the code they test, and see them fail for the right reason. A test written together with its code, or one that passes at once, has no red run yet: break the code on purpose, run it red, then restore the code. Your report's `Red run:` line copies that run's summary line (for example `tests (fast): 0 passed, 1 failed`), or says `none - no test`.
 - Run the verify command your task message names; start it with --background, then run its printed `wait:` line in the foreground (never as a background command) and end your turn only after that line reports.
 - Do not commit. Kill processes by PID only.
-- Reply READY after reading this prime, then wait for your task. Finish with DONE, DONE_WITH_CONCERNS,
-  BLOCKED or NEEDS_CONTEXT in at most 200 words.
+- Do the task that follows this prime in your first message. A message that asks only for READY: reply READY, then wait for your task.
+- Finish with DONE, DONE_WITH_CONCERNS, BLOCKED or NEEDS_CONTEXT in at most 200 words.
 """
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
