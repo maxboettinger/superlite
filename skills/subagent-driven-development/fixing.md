@@ -32,6 +32,8 @@ Safe edits (agents/fixer-*.md, agents/package-reviewer.md): exact-match `Edit` o
 
 ## Opinion pass
 
+In T3, skip this pass unless the user explicitly requests the opinion workflow. The fresh final reviewer remains required.
+
 Round 1 of the final review and every `Full review` also ask sol, with a human or an AI orchestrator. Build that round's packet with `--full-diff` (it writes `.superlite/review-full.diff`; targeted rounds leave it off). Then start, together with the Claude final reviewer, `sl opinion run --stage review --plan $PLAN --round N --input <abs>/.superlite/review-packet.md --member sol` (a run without a plan: `--plan .superlite`) as a Bash call with `run_in_background: true` and `timeout: 1800000`. Under T3, call `t3_background_wait` with its id before you end any turn while it runs. The pass never blocks a run.
 
 - It prints `opinion: sol <verdict> findings=N` or `opinion: sol skipped: <why>`, `results: <path>` (the finding ids, such as `review-1-sol-2`) and `report: <path>` or `report: none (<why>)`.

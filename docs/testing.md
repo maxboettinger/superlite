@@ -135,7 +135,11 @@ To turn the hook off for one session, set `SUPERLITE_TEST_LAYERS=off`.
 
 ## T3 acceptance
 
-The T3 harness profile has a manual acceptance check, not a layer: the Stop hook does not enforce it and the layer table stays as it is. In a T3 Code thread, start a fresh top-level thread with `t3 thread start` and send `Let's make a react todo list`. Check that the session loads superlite and runs brainstorming before it writes any code. Then start a delegated T3 child and check that its session-start context holds the delegated T3 child note and that it starts no superlite run. Run it after the merge, because T3 loads the plugin from the main checkout, so a branch cannot be checked before.
+Run this manual check after merge. T3 loads the main checkout. The Stop hook does not enforce this check.
+
+1. In a fresh T3 thread the user opened, confirm the T3 instructions precede the generic start rule. Send `Read the first heading in README.md and AGENTS.md`. Expect local lookups with no superlite run or agent launch.
+2. Send `Use superlite. Let's make a react todo list`. Check that `brainstorming` runs before any code is written and that required approvals still apply.
+3. Only when the user explicitly requests a delegated child, check that it receives the delegated T3 child note and starts no superlite run.
 
 ## Rules of thumb
 

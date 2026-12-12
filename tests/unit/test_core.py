@@ -899,9 +899,25 @@ def test_docs_name_no_removed_manifest():
 def test_t3_page_names_tools():
     page = _read("skills/using-superlite/references/t3-tools.md")
     assert page.startswith("# T3 Code Tool Notes\n")
-    for word in ("run_in_background: false", "SendMessage", "t3_background_wait", "link_pull_request",
-                 "watch_pull_request", "send_to_user", "delegate_task", "[T3 Code:"):
+    for word in ("run_in_background: false", "SendMessage", "t3_background_wait", "send_to_user", "[T3 Code:",
+                 "<task-notification>", "link_pull_request", "t3-stop:", "t3-settle:", "t3_thread_organize"):
         assert word in page, word
+def test_t3_routing_and_review_rules():
+    page = _read("skills/using-superlite/references/t3-tools.md")
+    for rule in ("live T3", "small work local", "active run", "Never use `delegate_task` for superlite roles",
+                 "typed reply", "independent final review", "Only the parent calls `watch_pull_request`", "Children return PR"):
+        assert rule in page, rule
+    opt_in = next(sentence for sentence in page.split(".") if "explicitly requests" in sentence)
+    for launch in ("council", "fleet", "workflow", "top-level thread"):
+        assert launch in opt_in, launch
+    for text in (page, _read("skills/using-superlite/SKILL.md"), _read("skills/subagent-driven-development/SKILL.md")):
+        assert "2+ Greps" not in text
+def test_t3_opinion_workflows_require_an_explicit_request():
+    for path, section in (("writing-plans/split.md", "## AI plan pass"), ("subagent-driven-development/SKILL.md", "## Final review"),
+                          ("subagent-driven-development/fixing.md", "## Opinion pass")):
+        before, command, _ = _read("skills/" + path).split(section, 1)[1].partition("opinion run --stage")
+        assert command and "explicitly requests" in before and "T3" in before, path
+    assert "Start a fresh final reviewer." in _read("skills/subagent-driven-development/SKILL.md")
 def test_t3_page_short():
     assert len(_read("skills/using-superlite/references/t3-tools.md")) < 3000
 

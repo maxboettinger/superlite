@@ -74,7 +74,7 @@ if [ -n "$sid" ] && [[ $input =~ $re_clear ]] && [[ ${CLAUDE_PID:-} =~ ^[0-9]+$ 
 fi
 emit_json() { trap '' PIPE; printf "$@" 2>/dev/null || true; }
 if [ "$SL_HARNESS" = t3-child ]; then
-  emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "You are a delegated T3 child thread. Do the brief yourself: start no superlite run, no reviewer and no subagents unless the brief asks for them."
+  emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "You are a delegated T3 child thread. Never start a superlite run. Do the brief yourself unless it asks for reviewers or subagents. Return PR URL, head SHA, checks and reviews to the parent. Only the parent watches."
   exit 0
 fi
 re_compact='"source"[[:space:]]*:[[:space:]]*"compact"'
@@ -151,7 +151,7 @@ if [ "$SL_HARNESS" = t3 ] || [ "$SL_HARNESS" = t3-unknown ]; then
   t3page=""
   if [ -r "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" ] && IFS= read -r -d '' t3page 2>/dev/null < "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" || [ -n "$t3page" ]; then
     while [[ $t3page == *$'\n' ]]; do t3page="${t3page%$'\n'}"; done
-    content="${content}"$'\n\n'"${t3page}"
+    content="${t3page}"$'\n\n'"${content}"
   fi
   if [ "$SL_HARNESS" = t3-unknown ]; then
     content="${content}"$'\n\n'"superlite could not identify this T3 thread (the T3 check failed): superlite run starts refuse until the check succeeds, which every prompt retries; if it keeps failing, run /clear."

@@ -12,7 +12,7 @@ A lean build-lifecycle plugin: 8 skills in `skills/`, 3 agents in `agents/`, and
 
 - Do not enable superlite alongside the plugin it was derived from (see the README note); they share skill names.
 - `skills/using-superlite/SKILL.md` is injected into every session. Keep it under 1,500 characters.
-- Every harness integration must load `using-superlite` at session start. Acceptance test: open a clean session and send `Let's make a react todo list`; `brainstorming` must trigger before any code is written. Manually copied skills or per-session opt-in do not count.
+- Every harness integration must load `using-superlite` at session start. Manually copied skills or per-session opt-in do not count. In a clean standalone session send `Let's make a react todo list`. `brainstorming` must trigger before any code is written. In T3, follow the [T3 acceptance check](docs/testing.md#t3-acceptance).
 - Per-harness tool mappings live in `skills/using-superlite/references/<harness>-tools.md`. Each says how to run `agents/*.md` where plugin agents do not exist.
 - Versions live in `.version-bump.json`. A lead bumps the patch number at ship with `scripts/bump-version.sh <version>`; minor and major only through `sl release minor|major` on the maintainer's instruction, never by running `scripts/bump-version.sh` by hand for them (see [docs/release.md](docs/release.md)). Run `scripts/bump-version.sh --audit` to catch missed files.
 - Keep LF line endings. `hooks/session-start` uses `printf`, never a heredoc.

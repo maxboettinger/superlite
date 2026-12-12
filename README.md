@@ -82,7 +82,7 @@ You need Claude Code, git, Python 3.10 or newer (the tools are Python; the proje
 
 Or load a local checkout for one session: `claude --plugin-dir <path-to-superlite>`
 
-Open a fresh session and send `Let's make a react todo list`. A working install starts `brainstorming` before any code is written. The Pi install is in [Installation](#installation) below.
+Open a fresh standalone session and send `Let's make a react todo list`. A working install starts `brainstorming` before any code is written. In T3, use the [T3 acceptance check](docs/testing.md#t3-acceptance). The Pi install is in [Installation](#installation) below.
 
 ## Use it
 
@@ -117,7 +117,7 @@ How it works, in [docs/](docs/): [how a run works](docs/how-a-run-works.md) · [
 
 ## Installation
 
-superlite runs on Claude Code and Pi. If you use both, install superlite separately for each one. Every integration loads `using-superlite` at session start; to verify, open a fresh session and send `Let's make a react todo list`. A working install triggers `brainstorming` before any code is written.
+superlite runs on Claude Code and Pi. If you use both, install superlite separately for each one. Every integration loads `using-superlite` at session start. To verify a standalone install, open a fresh session and send `Let's make a react todo list`. A working install triggers `brainstorming` before any code is written. In T3, use the [T3 acceptance check](docs/testing.md#t3-acceptance).
 
 Each harness has a tool-mapping file in `skills/using-superlite/references/` (Pi, plus Claude Code notes). Where a harness has no plugin agents, each agent in `agents/` (`implementer`, `implementer-haiku`, `implementer-opus`, `package-reviewer`, `final-reviewer` and the three fixers) runs as that harness's generic subagent with `agents/<name>.md` as its instructions.
 

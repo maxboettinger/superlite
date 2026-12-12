@@ -14,6 +14,8 @@ Read this before you order the tasks.
 
 ## AI plan pass
 
+In T3, skip this pass unless the user explicitly requests the opinion workflow.
+
 AI orchestrator with a plan only: a human orchestrator gets no superlite pass, and a build without a taskgraph plan gets only the review pass (`../subagent-driven-development/fixing.md`).
 
 After the plan's last Write, its `lint --stable` and the dispatch of its `DISPATCH NOW:` line, start `sl opinion run --stage plan --plan $PLAN --input <abs plan> --member astra,sol` as a Bash call with `run_in_background: true` and `timeout: 1800000`. Under T3, call `t3_background_wait` with its id before you end any turn while it runs. Dispatch never waits for it, and a skipped member never blocks the run.

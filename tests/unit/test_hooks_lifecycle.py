@@ -1570,11 +1570,11 @@ def test_worker_note_closed_stdout_exits_0(tmp_path):
 # --- session_start_t3
 BASH_sessstar = shutil.which("bash")
 HOOK_sessstar = str(REPO / "hooks" / "session-start")
-CHILD = ("You are a delegated T3 child thread. Do the brief yourself: start no superlite run, no reviewer and no "
-         "subagents unless the brief asks for them.")
+CHILD = ("You are a delegated T3 child thread. Never start a superlite run. Do the brief yourself unless it asks for "
+         "reviewers or subagents. Return PR URL, head SHA, checks and reviews to the parent. Only the parent watches.")
 UNKNOWN = ("superlite could not identify this T3 thread (the T3 check failed): superlite run starts refuse until the "
            "check succeeds, which every prompt retries; if it keeps failing, run /clear.")
-PAGE_HEAD = "# T3 Code Tool Notes"
+T3_PAGE = (REPO / "skills/using-superlite/references/t3-tools.md").read_text(encoding="utf-8").rstrip("\n")
 DROP_sessstar = ("SUPERLITE_FLEET_WORKER", "SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_AGENT", "CLAUDE_ENV_FILE", "SUPERLITE_HOME",
         "CLAUDE_PID", "SUPERLITE_HARNESS", "CLAUDE_CODE_ENTRYPOINT", "T3CODE_THREAD_ID", "T3CODE_CLI_PATH")
 KEY = "mcp_abc"
@@ -1612,15 +1612,20 @@ def _marker(tmp_path):
     return m
 def test_claude_code_output_unchanged(tmp_path):
     ctx = _ctx(_run_sessstar(tmp_path))
-    assert PAGE_HEAD not in ctx
+    assert T3_PAGE.splitlines()[0] not in ctx
     assert not (tmp_path / "home" / "harness").exists()
-def test_t3_appends_page(tmp_path):
-    ctx = _ctx(_run_sessstar(tmp_path, SUPERLITE_HARNESS="t3"))
-    skill = ctx.index("You have superlite")
-    page = ctx.index(PAGE_HEAD)
-    state = ctx.index("Project state:")
-    assert skill < page < state
-    assert UNKNOWN not in ctx
+@pytest.mark.parametrize("source", ["startup", "clear", "compact"])
+@pytest.mark.parametrize("profile", ["t3", "t3-unknown"])
+def test_t3_scopes_the_bootstrap_before_the_start_rule(tmp_path, source, profile):
+    if source == "compact":
+        sd = tmp_path / "work" / ".superlite"
+        sd.mkdir(parents=True)
+        (sd / "pool.json").write_text("{}", encoding="utf-8")
+    ctx = _ctx(_run_sessstar(tmp_path, source, SUPERLITE_HARNESS=profile))
+    assert ("Project state: run in progress." in ctx) == (source == "compact")
+    assert ctx.count(T3_PAGE) == 1
+    assert ctx.index(T3_PAGE) + len(T3_PAGE) <= ctx.index("`/superlite:start`") < ctx.index("Project state:")
+    assert (UNKNOWN in ctx) == (profile == "t3-unknown")
 def test_child_note_only(tmp_path):
     marker = _marker(tmp_path)
     r = _run_sessstar(tmp_path, SUPERLITE_HARNESS="t3-child")
@@ -1629,7 +1634,7 @@ def test_child_note_only(tmp_path):
 def test_unknown_full_text_keeps_marker(tmp_path):
     marker = _marker(tmp_path)
     ctx = _ctx(_run_sessstar(tmp_path, SUPERLITE_HARNESS="t3-unknown"))
-    assert ctx.index("You have superlite") < ctx.index(PAGE_HEAD) < ctx.index(UNKNOWN) < ctx.index("Project state:")
+    assert ctx.index("You have superlite") < ctx.index(T3_PAGE) < ctx.index(UNKNOWN) < ctx.index("Project state:")
     assert marker.exists()
 def test_probe_child_at_start(tmp_path):
     fake, log = _fake(tmp_path, 'echo \'{"thread":{"threadId":"x","relationshipToParent":"subagent"}}\'')
@@ -1640,7 +1645,7 @@ def test_probe_top_level_at_start(tmp_path):
     fake, log = _fake(tmp_path, 'echo \'{"thread":{"threadId":"x","relationshipToParent":null}}\'')
     ctx = _ctx(_run_sessstar(tmp_path, t3=True, fake=fake))
     assert _cache(tmp_path).read_text(encoding="utf-8") == "t3\n"
-    assert PAGE_HEAD in ctx and UNKNOWN not in ctx
+    assert T3_PAGE in ctx and UNKNOWN not in ctx
 def test_probe_failure_at_start(tmp_path):
     fake, log = _fake(tmp_path, "exit 1")
     ctx = _ctx(_run_sessstar(tmp_path, t3=True, fake=fake))
