@@ -70,7 +70,7 @@ def cleanup_cmd(root: str | Path) -> str | None:
 
 def simulators_owed_line(bid: str, owed: list[dict[str, Any]]) -> str:
     items = ", ".join(f"{o['sim']} ({o['why']})" for o in owed)
-    return f"{bid} simulators owed: {items}; release each with simlock release <lease id> (a UDID: xcrun simctl delete <udid>), then sl backlog status"
+    return f"{bid} simulators owed: {items}; release each with simlock release <lease id> (run:<id>: simlock release --run <id>; a device: xcrun simctl delete <udid or name>), then sl backlog status"
 
 
 def _remove_sims(root: Path, wt: Path, bid: str) -> None:  # records simulators_owed; best effort

@@ -122,7 +122,7 @@ def test_signed_in_only_with_brief_test_data():
 
 def test_same_clauses_everywhere():
     assert CAPTURE in limits() and "lease the simulator from Simlock" in limits() and "never clone one" in limits()
-    assert CAPTURE in fleet_bullet() and "lease the simulator from Simlock and never create or clone one" in fleet_bullet()
+    assert CAPTURE in fleet_bullet() and "follow the simulator rules of its platform" in fleet_bullet()
     assert "the test data a signed-in check may use" in fleet_bullet()
 
 
@@ -136,9 +136,9 @@ def test_limits_offer_no_bare_screencapture():
 def test_lead_brief_sentence_names_the_lease_rule(mod):
     src = Path(mod.__file__).read_text(encoding="utf-8")
     joined = re.sub(r'"\s*\n\s*f?"', "", src)
-    sims = [x for x in joined.splitlines() if "Simulators: lease every simulator from Simlock" in x]
+    sims = [x for x in joined.splitlines() if "Simulators: a checker follows the platform rules of agents/checker.md (Simulators)" in x]
     assert len(sims) == 1
-    assert f"and {LEASE}; " in sims[0] and "never list a lease that is not yours; " in sims[0]
+    assert "no one else creates, clones, boots or erases a simulator; " in sims[0] and "never list one that is not yours; " in sims[0]
     assert "copy this sentence into every worker brief" in sims[0]
 
 

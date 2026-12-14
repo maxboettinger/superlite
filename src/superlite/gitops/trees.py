@@ -22,7 +22,7 @@ removes the least recently written module cache entries until a number of bytes 
 refuses on a nearly full disk (`disk_levels` gives its two levels). Thresholds come from SUPERLITE_DISK_FLOOR_GB (20), SUPERLITE_DISK_WARN_GB (50) and
 SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .superlite/trees and the DerivedData home.
 Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` releases each listed
-Simlock lease (`lse_...`; `simlock_argv` is `simlock` or SUPERLITE_SIMLOCK) and shuts down and deletes each device listed by name (a checker's watchOS or visionOS
+Simlock lease (`lse_...`) and run (`run:<id>`, which also ends a queued request; `simlock_argv` is `simlock` or SUPERLITE_SIMLOCK) and shuts down and deletes each device listed by name (a checker's watchOS or visionOS
 device) or, in an older ledger, by UDID (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
 `simulator_devices` lists the devices, `held_leases` the lease ids, `present_simulators` keeps the entries a lease or device still matches.
 Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree (files below the test's `__Snapshots__` folder whose folder path holds the test stem, B396; for a `File::test` selector only those named `<test>.*`);
@@ -894,6 +894,7 @@ def disk_gate(path: str | Path) -> tuple[str, str]:  # -> ("ok" | "warn" | "refu
 SIMULATORS = Path(".superlite") / "simulators.txt"
 UDID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
 LEASE = re.compile(r"lse_[0-9A-Za-z_-]+")  # a Simlock lease id
+RUN = re.compile(r"run:\S+")  # a Simlock run id a checker set before its lease request
 SIMCTL_TIMEOUT = 60  # seconds per simctl or simlock call
 
 
@@ -908,7 +909,7 @@ def listed_simulators(worktree: str | Path) -> list[str]:  # -> entries in order
         if not line or line.startswith(("#", "-")) or any(ord(c) < 32 or ord(c) == 127 for c in line):
             continue
         first = line.split()[0]
-        entry = first.upper() if UDID.fullmatch(first) else first if LEASE.fullmatch(first) else line
+        entry = first.upper() if UDID.fullmatch(first) else first if _simlock_entry(first) else line
         if entry not in out:
             out.append(entry)
     return out
@@ -942,25 +943,37 @@ def _simlock_error(r: subprocess.CompletedProcess[str]) -> str:  # the code of S
     return _last_line(r.stderr + chr(10) + r.stdout) or f"exit {r.returncode}"
 
 
-def held_leases() -> set[str]:  # -> the ids of every lease Simlock holds; raises RuntimeError(one-line reason)
+def _simlock_entry(entry: str) -> bool:  # a lease id or a `run:<id>` entry, released through Simlock
+    return bool(LEASE.fullmatch(entry) or RUN.fullmatch(entry))
+
+
+def held_leases() -> set[str]:  # -> every held lease id and `run:<id>` of a held lease; raises RuntimeError(one-line reason)
     r = _simlock(["list", "--leases"])
     if r.returncode != 0:
         raise RuntimeError(f"simlock list failed: {_simlock_error(r)}")
     try:
-        return {str(x["id"]) for x in json.loads(r.stdout)}
-    except (ValueError, KeyError, TypeError):
+        leases = json.loads(r.stdout)
+        return {str(x["id"]) for x in leases} | {f"run:{x['runId']}" for x in leases if x.get("runId")}
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise RuntimeError("simlock list gave no lease JSON")
 
 
-def _release(lease: str) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed", why)
+def _release(entry: str) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed", why)
+    run = RUN.fullmatch(entry)
     try:
-        r = _simlock(["release", lease])
+        r = _simlock(["release", "--run", entry[4:]] if run else ["release", entry])
     except RuntimeError as e:
         return "owed", str(e)
-    if r.returncode == 0:
+    if r.returncode != 0:
+        code = _simlock_error(r)
+        return ("gone", "") if code == "UNKNOWN_LEASE" else ("owed", f"release failed: {code}")
+    if not run:
         return "removed", ""
-    code = _simlock_error(r)
-    return ("gone", "") if code == "UNKNOWN_LEASE" else ("owed", f"release failed: {code}")
+    try:  # a run's release exits 0 also when it held nothing: its lease and request ids tell
+        d = json.loads(r.stdout)
+        return ("removed", "") if d.get("leaseIds") or d.get("requestIds") else ("gone", "")
+    except (ValueError, AttributeError):
+        return "removed", ""
 
 
 def _last_line(text: str) -> str:
@@ -1001,13 +1014,13 @@ def remove_simulators(worktree: str | Path) -> tuple[list[str], list[str], list[
     owed: list[dict[str, str]] = []
     devices: Mapping[str, str] = {}
     listing = ""
-    if any(not LEASE.fullmatch(x) for x in entries):  # watchOS and visionOS device names, an older ledger's UDIDs
+    if any(not _simlock_entry(x) for x in entries):  # watchOS and visionOS device names, an older ledger's UDIDs
         try:
             devices = simulator_devices()
         except RuntimeError as e:
             listing = str(e)
     for entry in entries:
-        if LEASE.fullmatch(entry):
+        if _simlock_entry(entry):
             state, why = _release(entry)
             if state == "owed":
                 owed.append({"sim": entry, "why": why})
@@ -1045,13 +1058,13 @@ def remove_simulators(worktree: str | Path) -> tuple[list[str], list[str], list[
 
 
 def present_simulators(sims: Sequence[str]) -> list[str] | None:  # -> the entries a lease or device still matches, or None when a list fails
-    leases = [s for s in sims if LEASE.fullmatch(s)]
+    leases = [s for s in sims if _simlock_entry(s)]
     try:
         held = held_leases() if leases else set()
         devices = simulator_devices() if len(leases) < len(sims) else {}
     except RuntimeError:
         return None
-    return [s for s in sims if (s in held if LEASE.fullmatch(s) else _matches(s, devices))]
+    return [s for s in sims if (s in held if _simlock_entry(s) else _matches(s, devices))]
 
 
 def _tree_count(root: str | Path) -> int:  # task trees (folders holding .git) under .superlite/trees
