@@ -13,6 +13,7 @@ from superlite.gitops import trees
 
 ROOT = Path(__file__).resolve().parents[2]
 NOTE = "~/github/max-core/environment/simlock.md"
+PLATFORM_NAME = "sl-check-watchOS-"
 RAW = re.compile(r"(?<!simlock )simctl`?\s+(?:or\s+)?`?(create|clone|boot|erase)\b")
 LEASE_A, LEASE_B = "lse_7cf7c909-6212-4502-b68b-aed6bb03e7cd", "lse_00000000-0000-4000-8000-00000000000b"
 UDID = "4F1A2B3C-0000-4000-8000-00000000000A"
@@ -64,7 +65,8 @@ def lock(tmp_path, monkeypatch):
     (tmp_path / "simlock.py").write_text(STAND_IN)
     (tmp_path / "simctl.py").write_text("import sys\nfrom pathlib import Path\n"
                                         "open(Path(__file__).parent / 'simctl.log', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
-                                        "print('{\"devices\": {}}')\n")
+                                        "d = Path(__file__).parent / 'devices.json'\n"
+                                        "print(d.read_text() if d.exists() else '{\"devices\": {}}')\n")
     monkeypatch.setenv("SUPERLITE_SIMLOCK", f"{sys.executable} {tmp_path / 'simlock.py'}")
     monkeypatch.setenv("SUPERLITE_SIMCTL", f"{sys.executable} {tmp_path / 'simctl.py'}")
     (tmp_path / "wt" / ".superlite").mkdir(parents=True)
@@ -102,8 +104,50 @@ def test_raw_pattern_knows_the_wrapped_form():
 
 
 def test_no_text_names_raw_device_creation():
-    bad = [f"{f.relative_to(ROOT)}:{n}" for f, t in texts() for n, line in enumerate(t.splitlines(), 1) if RAW.search(line)]
+    bad = [f"{f.relative_to(ROOT)}:{n}" for f, t in texts() for n, line in enumerate(t.splitlines(), 1)
+           if RAW.search(line) and PLATFORM_NAME not in line]
     assert bad == []
+
+
+# ---- watchOS and visionOS: Simlock serves only iOS runtimes, so the checker keeps a device named after the platform ----
+
+def platform_bullet():
+    lines = [x for x in section("Simulators (iOS, iPadOS, watchOS, visionOS)").splitlines() if PLATFORM_NAME in x]
+    assert len(lines) == 1, lines
+    return lines[0]
+
+
+def test_only_the_platform_bullet_names_raw_creation():
+    hits = [f.relative_to(ROOT).as_posix() for f, t in texts() for line in t.splitlines() if RAW.search(line)]
+    assert hits == ["agents/checker.md"]
+
+
+def test_platform_device_is_named_after_its_platform():
+    s = platform_bullet()
+    for want in ("`sl-check-watchOS-<basename of ROOT>`", "`sl-check-visionOS-<basename of ROOT>`",
+                 "`xcrun simctl create <that name> <device type> <runtime id>`", "`xcrun simctl bootstatus <that name> -b`",
+                 "by that name, never by its UDID", NOTE, "append the name as one line to `<ROOT>/.superlite/simulators.txt`",
+                 "`<name> (kept)`"):
+        assert want in s, want
+    assert "<udid>" not in s
+    for m in re.finditer(r"`xcrun simctl (\w+)([^`]*)`", s):
+        assert m.group(1) == "list" or "<that name>" in m.group(2), m.group(0)
+
+
+def test_limits_point_to_the_platform_rule():
+    lim = (ROOT / "docs" / "simulator-limits.md").read_text(encoding="utf-8")
+    lines = [x for x in lim.splitlines() if "sl-check-watchOS-" in x]
+    assert len(lines) == 1 and "sl-check-visionOS-" in lines[0] and NOTE in lines[0] and "`agents/checker.md`, Simulators" in lines[0]
+
+
+def test_cleanup_deletes_a_platform_device_by_name(lock):
+    name = "sl-check-watchOS-wt"
+    (lock.path / "devices.json").write_text(json.dumps({"devices": {"rt": [{"udid": UDID, "name": name}, {"udid": UDID[:-1] + "B", "name": "iPhone 17"}]}}))
+    lock.hold(LEASE_A)
+    lock.ledger(f"{LEASE_A}\n{name}\n")
+    assert trees.listed_simulators(lock.worktree) == [LEASE_A, name]
+    assert trees.remove_simulators(lock.worktree) == ([LEASE_A, name], [], [])
+    assert lock.log("simctl.log") == ["list devices -j", f"shutdown {UDID}", f"delete {UDID}"]
 
 
 # ---- the checker leases and releases ----
@@ -113,7 +157,8 @@ def test_checker_leases_from_simlock():
     for want in ("`simlock lease --platform ios", "`lease.id`", "`device.address`",
                  "`simlock release <lease id>`", "`simlock simctl ", NOTE, "`simlock instructions`"):
         assert want in s, want
-    assert "xcrun" not in s and "--label" not in s and "sl-check" not in s
+    assert "--label" not in s
+    assert all("xcrun" not in x and "sl-check" not in x for x in s.splitlines() if PLATFORM_NAME not in x)
 
 
 def test_checker_releases_on_every_ending():

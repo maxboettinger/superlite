@@ -22,8 +22,8 @@ removes the least recently written module cache entries until a number of bytes 
 refuses on a nearly full disk (`disk_levels` gives its two levels). Thresholds come from SUPERLITE_DISK_FLOOR_GB (20), SUPERLITE_DISK_WARN_GB (50) and
 SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .superlite/trees and the DerivedData home.
 Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` releases each listed
-Simlock lease (`lse_...`; `simlock_argv` is `simlock` or SUPERLITE_SIMLOCK) and shuts down and deletes each device an older
-ledger lists by UDID or name (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
+Simlock lease (`lse_...`; `simlock_argv` is `simlock` or SUPERLITE_SIMLOCK) and shuts down and deletes each device listed by name (a checker's watchOS or visionOS
+device) or, in an older ledger, by UDID (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
 `simulator_devices` lists the devices, `held_leases` the lease ids, `present_simulators` keeps the entries a lease or device still matches.
 Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree (files below the test's `__Snapshots__` folder whose folder path holds the test stem, B396; for a `File::test` selector only those named `<test>.*`);
 `sync_back` copies what a run changed in the tree, inside the task's Owns, back to the run root and refuses files the root changed meanwhile.
@@ -1001,7 +1001,7 @@ def remove_simulators(worktree: str | Path) -> tuple[list[str], list[str], list[
     owed: list[dict[str, str]] = []
     devices: Mapping[str, str] = {}
     listing = ""
-    if any(not LEASE.fullmatch(x) for x in entries):  # an older ledger's UDIDs and names
+    if any(not LEASE.fullmatch(x) for x in entries):  # watchOS and visionOS device names, an older ledger's UDIDs
         try:
             devices = simulator_devices()
         except RuntimeError as e:

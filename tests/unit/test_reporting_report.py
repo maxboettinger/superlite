@@ -103,7 +103,7 @@ def test_window_id_command_passes_the_hook():
 
 def test_simulator_leased_never_cloned():
     s = checker("Simulators (iOS, iPadOS, watchOS, visionOS)")
-    assert f"Lease your simulator from Simlock and {LEASE}." in s
+    assert f"lease your simulator from Simlock and {LEASE}." in s
     assert "the UDID of a fresh, booted device" in s
 
 
