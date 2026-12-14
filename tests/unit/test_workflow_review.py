@@ -1437,7 +1437,7 @@ def test_checker_frontmatter():
 
 def test_checker_standing_rules():
     for s in ("absolute `sl` path", "PASS, FAIL or NOT REACHABLE", "none is skipped", "at most 5 minutes",
-              "you never fix", "--label sl-check-<basename of ROOT>", "`simlock lease --platform ios --device <model>",
+              "you never fix", "`simlock lease --platform ios --device <model>",
               "Drive only the device you leased",
               "`simlock release --all`", "One lease at a time", "`Simulators:` line",
               "-derivedDataPath <ROOT>/.build/CheckDerivedData", "never `<ROOT>/.build/DerivedData`",

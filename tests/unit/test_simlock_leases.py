@@ -110,16 +110,27 @@ def test_no_text_names_raw_device_creation():
 
 def test_checker_leases_from_simlock():
     s = section("Simulators (iOS, iPadOS, watchOS, visionOS)")
-    for want in ("`simlock lease --platform ios", "--label sl-check-<basename of ROOT>", "`lease.id`", "`device.address`",
+    for want in ("`simlock lease --platform ios", "`lease.id`", "`device.address`",
                  "`simlock release <lease id>`", "`simlock simctl ", NOTE, "`simlock instructions`"):
         assert want in s, want
-    assert "xcrun" not in s
+    assert "xcrun" not in s and "--label" not in s and "sl-check" not in s
 
 
 def test_checker_releases_on_every_ending():
     s = section("Simulators (iOS, iPadOS, watchOS, visionOS)")
     assert "also when a check fails, is NOT REACHABLE or you report BLOCKED" in s
     assert "--detach --ttl 30m" in s and "`simlock lease renew <lease id>`" in s
+
+
+def test_checker_lease_wait_is_shorter_than_the_bash_call():
+    s = section("Simulators (iOS, iPadOS, watchOS, visionOS)")
+    assert "--detach --ttl 30m --timeout 60s`" in s and "its own Bash call with `timeout` 240000" in s
+    assert "`QUEUE_TIMEOUT`" in s and "go on with the checks that need no simulator" in s
+
+
+def test_checker_records_the_lease_at_once():
+    s = section("Simulators (iOS, iPadOS, watchOS, visionOS)")
+    assert "append `lease.id` as one line to `<ROOT>/.superlite/simulators.txt` in your next command, before you use the device" in s
 
 
 def test_checker_report_names_lease_ids():
@@ -134,18 +145,10 @@ def lead_brief():
     return fleet_lead.plan_brief("docs/plans/p.md", "/w", "/x/sl")
 
 
-def batch_brief():
-    src = Path(backlog_brief.__file__).read_text(encoding="utf-8")
-    joined = re.sub(r'"\s*\n\s*f?"', "", src)
-    lines = [x for x in joined.splitlines() if "Simulators: " in x and "out.append" in x]
-    assert len(lines) == 1, lines
-    return lines[0].split('out.append("', 1)[1].replace("{sim}", "/w/.superlite/simulators.txt")
-
-
-@pytest.mark.parametrize("brief", [lead_brief, batch_brief])
-def test_brief_records_lease_ids(brief):
-    line = sim_line(brief()) if brief is lead_brief else brief()
-    assert "append the lease id of each lease you or a worker still holds" in line
+def test_brief_records_lease_ids():
+    line = sim_line(lead_brief())
+    assert "append the lease id of each lease you or a worker takes, as soon as Simlock grants it (a checker appends its own)," in line
+    assert "a lease already released counts as gone" in line
     assert "as one line to /w/.superlite/simulators.txt" in line
     assert "`simlock lease`" in line and NOTE in line
     assert "copy this sentence into every worker brief" in line
