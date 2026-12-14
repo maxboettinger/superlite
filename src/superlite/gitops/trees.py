@@ -24,7 +24,7 @@ SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .supe
 Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` releases each listed
 Simlock lease (`lse_...`) and run (`run:<id>`, which also ends a queued request; `simlock_argv` is `simlock` or SUPERLITE_SIMLOCK) deletes a checker's watchOS or visionOS device (`sl-check-watchOS-...`, `sl-check-visionOS-...`) through max-core's
 simctl-watch (`simctl_watch_argv`, SUPERLITE_SIMCTL_WATCH), and shuts down and deletes each device an older ledger lists by UDID or name (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
-`simulator_devices` lists the devices, `held_leases` the lease ids, `present_simulators` keeps the entries a lease or device still matches.
+`simulator_devices` lists the devices, `held_leases` the lease and run ids, and `present_simulators` also keeps owed runs while requests may still be waiting.
 Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree (files below the test's `__Snapshots__` folder whose folder path holds the test stem, B396; for a `File::test` selector only those named `<test>.*`);
 `sync_back` copies what a run changed in the tree, inside the task's Owns, back to the run root and refuses files the root changed meanwhile.
 Stdlib only.
@@ -954,9 +954,30 @@ def held_leases() -> set[str]:  # -> every held lease id and `run:<id>` of a hel
         raise RuntimeError(f"simlock list failed: {_simlock_error(r)}")
     try:
         leases = json.loads(r.stdout)
-        return {str(x["id"]) for x in leases} | {f"run:{x['runId']}" for x in leases if x.get("runId")}
-    except (ValueError, KeyError, TypeError, AttributeError):
+        if not isinstance(leases, list):
+            raise ValueError
+        held: set[str] = set()
+        for lease in leases:
+            if not isinstance(lease, dict):
+                raise ValueError
+            lease_id = lease.get("id")
+            run_id = lease.get("runId")
+            if not isinstance(lease_id, str) or not lease_id or (run_id is not None and not isinstance(run_id, str)):
+                raise ValueError
+            held.add(lease_id)
+            if run_id:
+                held.add(f"run:{run_id}")
+        return held
+    except ValueError:
         raise RuntimeError("simlock list gave no lease JSON")
+
+
+def _requests_may_be_waiting() -> bool:
+    r = _simlock(["list", "--requests"])
+    if r.returncode != 0:
+        raise RuntimeError(f"simlock list requests failed: {_simlock_error(r)}")
+    # Simlock lists queued and starting requests as text without run IDs. Only its empty message rules them out.
+    return r.stdout.strip() != "No requests are waiting."
 
 
 def _release(entry: str) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed", why)
@@ -967,7 +988,7 @@ def _release(entry: str) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed",
         return "owed", str(e)
     if r.returncode != 0:
         code = _simlock_error(r)
-        return ("gone", "") if code == "UNKNOWN_LEASE" else ("owed", f"release failed: {code}")
+        return ("gone", "") if not run and code == "UNKNOWN_LEASE" else ("owed", f"release failed: {code}")
     if not run:
         return "removed", ""
     try:  # a run's release exits 0 also when it held nothing: its lease and request ids tell
@@ -1084,10 +1105,15 @@ def remove_simulators(worktree: str | Path) -> tuple[list[str], list[str], list[
     return removed, gone, owed
 
 
-def present_simulators(sims: Sequence[str]) -> list[str] | None:  # -> the entries a lease or device still matches, or None when a list fails
+def present_simulators(sims: Sequence[str]) -> list[str] | None:  # -> entries still present or possibly waiting, or None when a list fails
     leases = [s for s in sims if _simlock_entry(s)]
+    runs = [s for s in leases if RUN.fullmatch(s)]
     try:
+        # Read requests first so a request becoming a lease between the two reads can still be found.
+        waiting = bool(runs) and _requests_may_be_waiting()
         held = held_leases() if leases else set()
+        if waiting:
+            held.update(runs)
         devices = simulator_devices() if len(leases) < len(sims) else {}
     except RuntimeError:
         return None

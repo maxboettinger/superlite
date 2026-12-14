@@ -17,7 +17,12 @@ PLATFORM_NAME = "sl-check-watchOS-"
 RAW = re.compile(r"(?<!simlock )simctl`?\s+(?:or\s+)?`?(create|clone|boot|erase)\b")
 LEASE_A, LEASE_B = "lse_7cf7c909-6212-4502-b68b-aed6bb03e7cd", "lse_00000000-0000-4000-8000-00000000000b"
 UDID = "4F1A2B3C-0000-4000-8000-00000000000A"
-TEXT_FILES = ("agents", "skills", "docs/simulator-limits.md", "docs/tools.md", "docs/fleet.md", "src")
+SIMULATOR_INSTRUCTIONS = (
+    ("agents/checker.md", ""),
+    ("skills/subagent-driven-development/fleet.md", "- Checker: `--role checker`"),
+    ("skills/subagent-driven-development/backlog.md", "- Simulators:"),
+    ("skills/subagent-driven-development/SKILL.md", "Green: freeze."),
+)
 
 STAND_IN = '''import json, sys
 from pathlib import Path
@@ -28,13 +33,23 @@ with open(here / "simlock.log", "a") as f:
 held = here / "leases.json"
 ids = json.loads(held.read_text())
 runs = json.loads((here / "runs.json").read_text()) if (here / "runs.json").exists() else {}
+if args == ["list", "--requests"]:
+    if (here / "requests_fail").exists():
+        sys.stderr.write('{"error":{"code":"DAEMON_DOWN","message":"no daemon"}}\\n'); sys.exit(1)
+    requests = here / "requests.txt"
+    print(requests.read_text() if requests.exists() else "No requests are waiting.")
+    if (here / "grant_on_requests").exists():
+        held.write_text(json.dumps(list(runs)))
+    sys.exit(0)
 if args == ["list", "--leases"]:
     if (here / "list_fail").exists():
         sys.stderr.write('{"error":{"code":"DAEMON_DOWN","message":"no daemon"}}\\n'); sys.exit(1)
+    if (here / "malformed_leases").exists():
+        print("{}"); sys.exit(0)
     print(json.dumps([{"id": i, **({"runId": runs[i]} if i in runs else {})} for i in ids])); sys.exit(0)
 if args[0] == "release":
     if (here / "release_fail").exists():
-        sys.stderr.write('{"error":{"code":"FORBIDDEN","message":"not your lease"}}\\n'); sys.exit(1)
+        print(json.dumps({"error": {"code": (here / "release_fail").read_text(), "message": "release failed"}}), file=sys.stderr); sys.exit(1)
     if args[1] == "--run":
         mine = [i for i in ids if runs.get(i) == args[2]]
         held.write_text(json.dumps([i for i in ids if i not in mine]))
@@ -80,11 +95,12 @@ def lock(tmp_path, monkeypatch):
     return lk
 
 
-def texts():
-    for name in TEXT_FILES:
-        p = ROOT / name
-        for f in ([p] if p.is_file() else sorted(x for x in p.rglob("*") if x.suffix in (".md", ".py"))):
-            yield f, f.read_text(encoding="utf-8")
+def raw_simulator_instructions(root):
+    hits = []
+    for path, prefix in SIMULATOR_INSTRUCTIONS:
+        lines = (root / path).read_text(encoding="utf-8").splitlines()
+        hits.extend(f"{path}:{n}" for n, line in enumerate(lines, 1) if line.startswith(prefix) and RAW.search(line))
+    return hits
 
 
 def section(name):
@@ -109,8 +125,20 @@ def test_raw_pattern_knows_the_wrapped_forms():
     assert not RAW.search("simctl-watch boot X") and not RAW.search("`<simctl-watch> erase <that name>`")
 
 
-def test_no_text_names_a_raw_device_command():
-    assert [f"{f.relative_to(ROOT).as_posix()}:{n}" for f, t in texts() for n, line in enumerate(t.splitlines(), 1) if RAW.search(line)] == []
+def test_raw_scan_checks_simulator_instructions_instead_of_unrelated_prose(tmp_path):
+    for path, prefix in SIMULATOR_INSTRUCTIONS:
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        non_instruction = "Unrelated example: xcrun simctl create.\n" if prefix else "Other checker rules.\n"
+        file.write_text(f"{non_instruction}{prefix} Run xcrun simctl boot <name>.\n")
+    assert raw_simulator_instructions(tmp_path) == [f"{path}:2" for path, _ in SIMULATOR_INSTRUCTIONS]
+
+
+def test_simulator_instructions_have_no_raw_device_commands():
+    assert raw_simulator_instructions(ROOT) == []
+    batch = backlog_brief.lead_brief({"id": "B1"}, {"repo": "o/r", "sl": "/x/sl", "backlog_md": "/x/backlog.md"})
+    for brief in (lead_brief(), batch):
+        assert not RAW.search(sim_line(brief))
 
 
 # ---- watchOS and visionOS: Simlock serves only iOS runtimes, so the checker goes through max-core's simctl-watch ----
@@ -163,7 +191,8 @@ def test_platform_device_goes_through_simctl_watch():
                  "`<simctl-watch> boot <that name>`", "`<simctl-watch> bootstatus <that name>`",
                  "`<simctl-watch> shutdown <that name>`", "`<name> (kept)`"):
         assert want in s, want
-    assert "xcrun simctl" not in s.replace("`xcrun simctl <subcommand> <udid> ...`", "") and " -b" not in s
+    assert set(re.findall(r"xcrun simctl (\w+)", s)) == {"install", "launch", "openurl", "io", "terminate"}
+    assert " -b" not in s
 
 
 def test_platform_name_is_recorded_before_the_device_exists():
@@ -271,10 +300,23 @@ def test_checker_records_the_lease_at_once():
     assert "append `lease.id` as one line to `<ROOT>/.superlite/simulators.txt` in your next command, before you use the device" in s
 
 
-def test_checker_report_names_lease_ids():
+def test_checker_report_names_leases_and_platform_devices():
     s = section("Report")
-    assert "- Then `Simulators: <lease id> <model> (released|held), ...` or `Simulators: none`." in s
+    assert "`<lease id> <model> (released|held)`" in s
+    assert "`<name> (kept)`" in s and "`Simulators: none`" in s
     assert "udid" not in s.lower()
+
+
+def test_checker_uses_the_simulator_commands_of_each_platform():
+    ios = section("Simulators (iOS, iPadOS, watchOS, visionOS)").split("### iOS and iPadOS", 1)[1].split("###", 1)[0]
+    watch = platform_bullet()
+    assert "`simlock lease renew <lease id>`" in ios and "`simlock release <lease id>`" in ios
+    assert "`simlock simctl terminate <udid> <bundle id>`" in ios
+    assert all(f"`xcrun simctl {command}" in watch for command in ("launch ", "io ", "terminate "))
+    assert "`simlock " not in watch
+    common = section("Simulators (iOS, iPadOS, watchOS, visionOS)").split("###", 1)[0]
+    assert "signed out and unpaired" in common and "terminate it using the target's platform command" in common
+    assert "`simlock " not in common
 
 
 # ---- the briefs record lease ids ----
@@ -323,7 +365,7 @@ def test_cleanup_releases_each_listed_lease(lock):
 def test_failed_release_is_owed(lock):
     lock.hold(LEASE_A)
     lock.ledger(f"{LEASE_A}\n")
-    (lock.path / "release_fail").write_text("1")
+    (lock.path / "release_fail").write_text("FORBIDDEN")
     assert trees.remove_simulators(lock.worktree) == ([], [], [{"sim": LEASE_A, "why": "release failed: FORBIDDEN"}])
 
 
@@ -355,13 +397,14 @@ RUN = "slrun-wt-1797238947"
 
 def test_checker_scopes_each_lease_to_a_recorded_run():
     s = section("Simulators (iOS, iPadOS, watchOS, visionOS)")
-    record = s.index("append `run:<run id>` as one line to `<ROOT>/.superlite/simulators.txt`")
-    assert "`slrun-<basename of ROOT>-<unix time>`" in s and record < s.index("`simlock lease --platform ios")
+    record = s.index("append `run:<run id> plan:<absolute PLAN>` as one line to `<ROOT>/.superlite/simulators.txt`")
+    assert "fresh UUID" in s and "`uuidgen`" in s and "`slrun-<uuid>`" in s
+    assert record < s.index("`simlock lease --platform ios")
     assert "--run <run id> --detach --ttl 30m --timeout 60s`" in s
 
 
 def test_listed_run_entry_is_its_first_word(lock):
-    lock.ledger(f"run:{RUN} checker turn 2\nrun:{RUN}\n{LEASE_A}\n")
+    lock.ledger(f"run:{RUN} plan:/some checkout/docs/the plan.md\nrun:{RUN}\n{LEASE_A}\n")
     assert trees.listed_simulators(lock.worktree) == [f"run:{RUN}", LEASE_A]
 
 
@@ -382,10 +425,31 @@ def test_cleanup_counts_a_queued_request_of_a_run(lock):
     assert trees.remove_simulators(lock.worktree) == ([f"run:{RUN}"], [], [])
 
 
-def test_failed_run_release_is_owed(lock):
+@pytest.mark.parametrize("code", ["FORBIDDEN", "UNKNOWN_LEASE"])
+def test_failed_run_release_is_owed(lock, code):
     lock.ledger(f"run:{RUN}\n")
-    (lock.path / "release_fail").write_text("1")
-    assert trees.remove_simulators(lock.worktree) == ([], [], [{"sim": f"run:{RUN}", "why": "release failed: FORBIDDEN"}])
+    (lock.path / "release_fail").write_text(code)
+    assert trees.remove_simulators(lock.worktree) == ([], [], [{"sim": f"run:{RUN}", "why": f"release failed: {code}"}])
+
+
+@pytest.mark.parametrize("stage", ["queued at 1", "starting", "unrecognized response"])
+def test_request_lookup_keeps_unattributed_runs(lock, stage):
+    waiting = f"Request req_1: checker, ios class medium, {stage}, waiting 2s"
+    (lock.path / "requests.txt").write_text(waiting if stage != "unrecognized response" else stage)
+    assert trees.present_simulators([f"run:{RUN}", LEASE_A]) == [f"run:{RUN}"]
+
+
+def test_request_becomes_a_lease_before_the_lookup_finishes(lock):
+    (lock.path / "grant_on_requests").touch()
+    (lock.path / "runs.json").write_text(json.dumps({LEASE_A: RUN}))
+    assert trees.present_simulators([f"run:{RUN}"]) == [f"run:{RUN}"]
+    assert lock.log() == ["list --requests", "list --leases"]
+
+
+@pytest.mark.parametrize("failure", ["requests_fail", "list_fail", "malformed_leases"])
+def test_run_lookup_failure_leaves_owed_entries_uncertain(lock, failure):
+    (lock.path / failure).touch()
+    assert trees.present_simulators([f"run:{RUN}"]) is None
 
 
 # ---- fleet and lead texts point to the checker's platform rules ----
@@ -407,6 +471,9 @@ def test_fleet_bullet_names_freeze_for_leases_and_devices():
     s = next(x for x in lines if x.startswith("- Checker: `--role checker`"))
     assert "follow the simulator rules of its platform" in s and "never create or clone one" not in s
     assert "release each lease its `Simulators:` line marks `held` (`simlock release <lease id>`) and delete each device it marks `kept` (`~/github/max-core/tools/simctl-watch delete <name>`)" in s
+    assert "`run:<id> plan:<absolute PLAN>`" in s and "matching this plan's absolute path" in s
+    assert "`simlock release --run <id>`" in s and "even if no lease ID or report arrived" in s
+    assert "keep its entry and report the error" in s
 
 
 def test_fleet_checker_brief_requires_an_installed_runtime_for_watch_and_vision():
