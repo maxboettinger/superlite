@@ -2,6 +2,8 @@ Read ~/github/max-core/AGENTS.md first (skip if missing).
 
 # Superlite - Contributor Guidelines
 
+Frozen since 13 Dec 2026. This repository gets fixes only, no new features. Do not add a feature, a skill, a mode or a harness integration. A request for one goes to Max first.
+
 Instructions for any agent (or human) changing this repository.
 
 ## What this repo is
