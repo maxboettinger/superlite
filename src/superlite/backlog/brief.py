@@ -453,9 +453,9 @@ def lead_brief(batch: dict[str, Any], ctx: dict[str, Any]) -> str:
         out.append(PLAN_END)
         return "\n".join(out) + "\n"
     sim = f"{ctx['worktree']}/.superlite/simulators.txt" if ctx.get("worktree") else ".superlite/simulators.txt of your worktree"
-    out.append("Simulators: append the UDID of each simulator you or a worker creates (`xcrun simctl create` or `clone`; a checker's "
-               f"`Simulators:` line marks its created ones) as one line to {sim}; never list one you did not create; erase a clone before its first boot (`xcrun simctl erase <udid>`); ship cleanup "
-               "shuts down and deletes each listed one; copy this sentence into every worker brief.")
+    out.append("Simulators: lease every simulator from Simlock (`simlock lease`; rules: ~/github/max-core/environment/simlock.md) and never create, clone, boot or erase one yourself; "
+               f"append the lease id of each lease you or a worker still holds (a checker's `Simulators:` line marks them `held`) as one line to {sim}; never list a lease that is not yours; "
+               "ship cleanup releases each listed one; copy this sentence into every worker brief.")
     out.append(WAVE_WAIT.format(sl=sl))
     out.append(QUESTION_CAP)
     out.append("Escalate a new major decision: let running workers finish, write .superlite/question.json in the "

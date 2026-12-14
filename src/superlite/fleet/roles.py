@@ -851,8 +851,8 @@ def brief_warnings(text: str, role: str, web: bool, sd: Path | None = None) -> l
         out.append(f"warning: the brief asks for web access ('{m.group(0)}') but the research worker has no WebSearch or WebFetch; spawn it with --web (#1363)")
     ids = _udids(text) if role == "checker" else []
     if ids:
-        out.append(f"note: the brief names simulator {', '.join(ids)}; informational only, no brief wording turns it off: a checker uses only its own "
-                   "sl-check-<ROOT folder name> simulator, never one with another name (agents/checker.md, Simulators), so a brief can ask for "
+        out.append(f"note: the brief names simulator {', '.join(ids)}; informational only, no brief wording turns it off: a checker uses only the "
+                   "simulator it leases from Simlock, never another device (agents/checker.md, Simulators), so a brief can ask for "
                    "a device type, launch arguments or a URL, not that device or its state; the checker names the device it used on its "
                    "report's first line (#1363)")
     rm = remote_ask(text) if role in ("research", "checker") else None

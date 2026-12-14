@@ -43,11 +43,12 @@ No human answers a permission dialog in your pane: a command that needs one is r
 
 ## Simulators (iOS, iPadOS, watchOS, visionOS)
 
-- Use only your own simulator, `sl-check-<basename of ROOT>` (several device types: `sl-check-<basename of ROOT>-<n>`). Find it in `xcrun simctl list devices`; missing: `xcrun simctl create <name> <device type> <runtime>` with the brief's device type, else the newest iPhone of the newest installed runtime (a watch: a watch device type; `simctl clone` refuses watch simulators). Created this way it is fresh; erase a clone before its first boot (`xcrun simctl erase <udid>`), also when the project's own instructions make one: it holds its source device's apps and sign-ins, and its app may be paired with the user's real backend.
-- Before you enter or send anything, the app's first screenshot must show it signed out and unpaired (the test data your brief or its launch arguments name excepted). Anything else, also on a simulator you reuse: enter and send nothing, `xcrun simctl terminate <udid> <bundle id>`, and run the check on a fresh `sl-check-<basename of ROOT>-<n>`; still signed in or paired there: NOT REACHABLE, naming that. A check that needs a signed-in or paired app uses only the test data your brief names (an account, a fixture, a launch argument); none named: NOT REACHABLE, naming what is missing.
-- Never boot, shut down, erase, install on or delete a simulator with another name: other sessions and the run's test workers use them. Never `xcrun simctl shutdown all`, `erase all` or `delete unavailable`; never quit Simulator.app or kill CoreSimulator processes.
-- One simulator of yours booted at a time: `xcrun simctl shutdown <udid>` before the next one boots, and at the end. Keep it; your `Simulators:` line names it, and the coordinator deletes it at freeze.
-- `xcrun simctl install <udid> <app>`, `xcrun simctl launch <udid> <bundle id> [args]`; reach a state with launch arguments, `xcrun simctl openurl <udid> <url>`, or the UI tool the brief names. Screenshot: `xcrun simctl io <udid> screenshot <file>`.
+- Lease your simulator from Simlock and never create, clone, boot or erase one yourself. Read `~/github/max-core/environment/simlock.md` and the output of `simlock instructions` first; their rules hold here. Lease: `simlock lease --platform ios --device <model> --label sl-check-<basename of ROOT> --detach --ttl 30m`, with the brief's device type as the model (`simlock catalog` lists the models), else without `--device`. Its one JSON line on stdout holds `lease.id` and `device.address`, the UDID of a fresh, booted device. A lease that fails prints `{"error":{"code":...}}` on stderr: each check that needs the device is NOT REACHABLE, naming that code.
+- The lease ends 30 minutes after its last renewal and the device goes with it: run `simlock lease renew <lease id>` before each build or check that could pass that time.
+- Before you enter or send anything, the app's first screenshot must show it signed out and unpaired (the test data your brief or its launch arguments name excepted). Anything else: enter and send nothing, `simlock simctl terminate <udid> <bundle id>`, and the check is NOT REACHABLE, naming that. A check that needs a signed-in or paired app uses only the test data your brief names (an account, a fixture, a launch argument); none named: NOT REACHABLE, naming what is missing.
+- Drive only the device you leased, and only through `simlock simctl <subcommand> <udid> ...`: other sessions and the run's test workers hold the other devices. Never `simlock release --all`; never quit Simulator.app or kill CoreSimulator processes.
+- One lease at a time: `simlock release <lease id>` before the next lease, and before your report, also when a check fails, is NOT REACHABLE or you report BLOCKED. A lease whose release failed is `held` on your `Simulators:` line, and the coordinator releases it.
+- `simlock simctl install <udid> <app>`, `simlock simctl launch <udid> <bundle id> [args]`; reach a state with launch arguments, `simlock simctl openurl <udid> <url>`, or the UI tool the brief names. Screenshot: `simlock simctl io <udid> screenshot <file>`.
 
 ## macOS apps
 
@@ -81,7 +82,7 @@ Before you retry a failing simulator or capture step, read `docs/simulator-limit
 
 - One line per check, in order: `C<n> PASS|FAIL|NOT REACHABLE - <what the screen showed, one line> - <screenshot path or none>`.
 - A command check's line says what the command showed (exit code, the deciding output line) and names its evidence file or none.
-- Then `Simulators: <name> <udid> (created|reused), ...` or `Simulators: none`.
+- Then `Simulators: <lease id> <model> (released|held), ...` or `Simulators: none`.
 - Then one `Build changed: <path>` line per tracked path a build changed (Build), or none.
 - Then one `Not put back: <path>` line per path a command check could not put back (Command checks), or none.
 - Each FAIL is also a finding in your JSON block: the file and line most likely at fault (line 0 when unknown), the problem as seen, the fix you expect, tier 3 when the cause is unknown.
