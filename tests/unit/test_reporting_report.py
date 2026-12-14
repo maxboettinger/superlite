@@ -111,7 +111,8 @@ def test_start_state_before_any_input():
     s = checker("Simulators (iOS, iPadOS, watchOS, visionOS)")
     assert "Before you enter or send anything, the app's first screenshot must show it signed out and unpaired" in s
     assert "enter and send nothing" in s
-    assert "and the check is NOT REACHABLE, naming that" in s
+    assert "terminate it using the target's platform command" in s
+    assert "mark the check NOT REACHABLE" in s
 
 
 def test_signed_in_only_with_brief_test_data():
