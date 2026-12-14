@@ -171,6 +171,15 @@ def test_platform_name_is_recorded_before_the_device_exists():
     assert s.index("First append that name as one line to `<ROOT>/.superlite/simulators.txt`") < s.index("<simctl-watch> ensure")
 
 
+def test_checker_reports_missing_runtime_before_using_the_platform_device():
+    rule = platform_bullet()
+    guard, ensure = rule.split("`<simctl-watch> ensure", 1)
+    assert "`Runtime:`" in guard
+    assert "Setup error: the watchOS or visionOS checker brief must name an installed simulator runtime." in guard
+    assert "skip all simulator commands for that target" in guard and "NOT REACHABLE" in guard
+    assert "pass the `Runtime:` value as one argument" in ensure
+
+
 def test_platform_device_is_recreated_when_it_does_not_match_the_brief():
     s = platform_bullet()
     assert 'Exit 2 with `"error": "mismatch"` on stderr' in s and "`<simctl-watch> delete <that name>`, then `ensure` again" in s
@@ -387,6 +396,8 @@ PLATFORM_RULES = "a checker follows the platform rules of agents/checker.md (Sim
 def test_lead_brief_points_to_the_platform_rules():
     line = sim_line(lead_brief())
     assert PLATFORM_RULES in line and "each run id and each watchOS or visionOS device name before its first use" in line
+    assert "in each watchOS or visionOS checker brief, give a `Runtime:` line with an installed simulator runtime ID or name" in line
+    assert "on the Mac where the checker will run" in line
     assert "and never create, clone, boot or erase one yourself" not in line
     assert "(`simlock release --run <run id>`)" in line and "delete each listed device (`~/github/max-core/tools/simctl-watch delete <name>`)" in line
 
@@ -396,3 +407,10 @@ def test_fleet_bullet_names_freeze_for_leases_and_devices():
     s = next(x for x in lines if x.startswith("- Checker: `--role checker`"))
     assert "follow the simulator rules of its platform" in s and "never create or clone one" not in s
     assert "release each lease its `Simulators:` line marks `held` (`simlock release <lease id>`) and delete each device it marks `kept` (`~/github/max-core/tools/simctl-watch delete <name>`)" in s
+
+
+def test_fleet_checker_brief_requires_an_installed_runtime_for_watch_and_vision():
+    lines = (ROOT / "skills" / "subagent-driven-development" / "fleet.md").read_text(encoding="utf-8").splitlines()
+    rule = next(line for line in lines if line.startswith("- Checker: `--role checker`"))
+    assert "for watchOS or visionOS, a `Runtime:` line with an installed simulator runtime ID or name" in rule
+    assert "on the Mac where the checker will run" in rule

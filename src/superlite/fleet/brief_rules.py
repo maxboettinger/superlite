@@ -13,6 +13,12 @@ from superlite.core import ship_tool
 TOOL = ship_tool.name() or "the ship tool"  # the ship tool's command name, read once at import
 
 
+CHECKER_RUNTIME = (
+    "in each watchOS or visionOS checker brief, give a `Runtime:` line with an installed simulator runtime ID or name "
+    "from `xcrun simctl list -j runtimes` on the Mac where the checker will run"
+)
+
+
 HOST_RULE = ("Host bans: a machine your standing note or an issue bans is kept out only by placement config, never by brief text: "
              "before your first spawn run `{sl} fleet placement exclude <label> --plan .superlite` (`{sl} fleet placement --plan "
              ".superlite` lists the labels); spawn then never places a worker there and `--machine <label>` exits 2; "
