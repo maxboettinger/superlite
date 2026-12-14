@@ -51,6 +51,8 @@ if args[0] == "release":
     if (here / "release_fail").exists():
         print(json.dumps({"error": {"code": (here / "release_fail").read_text(), "message": "release failed"}}), file=sys.stderr); sys.exit(1)
     if args[1] == "--run":
+        if (here / "release_run_fail").exists():
+            print(json.dumps({"error": {"code": "FORBIDDEN", "message": "release failed"}}), file=sys.stderr); sys.exit(1)
         mine = [i for i in ids if runs.get(i) == args[2]]
         held.write_text(json.dumps([i for i in ids if i not in mine]))
         print(json.dumps({"leaseIds": mine, "requestIds": ["req_1"] if (here / "queued").exists() else []})); sys.exit(0)
@@ -289,6 +291,14 @@ def test_checker_releases_on_every_ending():
     assert "--detach --ttl 30m" in s and "`simlock lease renew <lease id>`" in s
 
 
+def test_checker_releases_its_run_before_reporting_when_the_lease_id_never_arrived():
+    s = section("Simulators (iOS, iPadOS, watchOS, visionOS)")
+    line = next(x for x in s.splitlines() if "attempted a lease but got no lease ID" in x)
+    assert "`simlock release --run <run id>` with your own run ID" in line
+    assert "before your report" in line and "a failure, BLOCKED or NOT REACHABLE" in line
+    assert "keep the run entry and report the error" in line
+
+
 def test_checker_lease_wait_is_shorter_than_the_bash_call():
     s = section("Simulators (iOS, iPadOS, watchOS, visionOS)")
     assert "--detach --ttl 30m --timeout 60s`" in s and "its own Bash call with `timeout` 240000" in s
@@ -398,6 +408,7 @@ RUN = "slrun-wt-1797238947"
 def test_checker_scopes_each_lease_to_a_recorded_run():
     s = section("Simulators (iOS, iPadOS, watchOS, visionOS)")
     record = s.index("append `run:<run id> plan:<absolute PLAN>` as one line to `<ROOT>/.superlite/simulators.txt`")
+    assert "this turn's `Simlock run:` value from your brief" in s
     assert "fresh UUID" in s and "`uuidgen`" in s and "`slrun-<uuid>`" in s
     assert record < s.index("`simlock lease --platform ios")
     assert "--run <run id> --detach --ttl 30m --timeout 60s`" in s
@@ -415,8 +426,26 @@ def test_cleanup_releases_a_listed_run(lock):
     assert trees.present_simulators([f"run:{RUN}", "run:none", LEASE_A]) == [f"run:{RUN}", LEASE_A]
     assert trees.remove_simulators(lock.worktree) == ([f"run:{RUN}"], [LEASE_A], [])
     assert lock.held() == [LEASE_B]
-    assert lock.log()[-2:] == [f"release --run {RUN}", f"release {LEASE_A}"] and lock.log("simctl.log") == []
+    assert [call for call in lock.log() if call.startswith("release ")] == [f"release --run {RUN}"]
+    assert lock.log("simctl.log") == []
     assert trees.remove_simulators(lock.worktree) == ([], [f"run:{RUN}", LEASE_A], [])
+    assert lock.log()[-2:] == [f"release --run {RUN}", f"release {LEASE_A}"]
+
+
+def test_cleanup_releases_run_before_a_lease_listed_earlier(lock):
+    lock.hold(LEASE_A, LEASE_B)
+    (lock.path / "runs.json").write_text(json.dumps({LEASE_A: RUN}))
+    lock.ledger(f"{LEASE_A}\nrun:{RUN}\n{LEASE_B}\n")
+    assert trees.remove_simulators(lock.worktree) == ([f"run:{RUN}", LEASE_B], [LEASE_A], [])
+    assert lock.log() == [f"release --run {RUN}", f"release {LEASE_B}"]
+
+
+def test_cleanup_keeps_failed_run_owed_and_releases_known_lease(lock):
+    lock.hold(LEASE_A)
+    (lock.path / "release_run_fail").touch()
+    lock.ledger(f"run:{RUN}\n{LEASE_A}\n")
+    assert trees.remove_simulators(lock.worktree) == ([LEASE_A], [], [{"sim": f"run:{RUN}", "why": "release failed: FORBIDDEN"}])
+    assert lock.log() == [f"release --run {RUN}", f"release {LEASE_A}"]
 
 
 def test_cleanup_counts_a_queued_request_of_a_run(lock):
@@ -474,6 +503,20 @@ def test_fleet_bullet_names_freeze_for_leases_and_devices():
     assert "`run:<id> plan:<absolute PLAN>`" in s and "matching this plan's absolute path" in s
     assert "`simlock release --run <id>`" in s and "even if no lease ID or report arrived" in s
     assert "keep its entry and report the error" in s
+    assert "skip lease IDs returned in `leaseIds`" in s and "`UNKNOWN_LEASE` means already gone" in s
+
+
+def test_stopped_checker_cleanup_uses_only_the_ended_turns_run():
+    skill_dir = ROOT / "skills" / "subagent-driven-development"
+    sdd = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    before_freeze = sdd.split("## Freeze, rulings, finish", 1)[0]
+    assert "clean up stopped checkers as `fleet.md` says" in before_freeze
+    rule = next(x for x in (skill_dir / "fleet.md").read_text(encoding="utf-8").splitlines()
+                if x.startswith("- Checker: `--role checker`"))
+    assert "`Simlock run: slrun-<uuid>`" in rule and "before each iOS or iPadOS checker turn" in rule
+    assert "stopped or missing-report checker" in rule and "confirm its turn ended" in rule
+    assert "only the exact run ID from that turn's brief" in rule and "matching this plan's absolute path" in rule
+    assert "still-active siblings" in rule
 
 
 def test_fleet_checker_brief_requires_an_installed_runtime_for_watch_and_vision():

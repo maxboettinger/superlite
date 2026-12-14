@@ -980,7 +980,9 @@ def _requests_may_be_waiting() -> bool:
     return r.stdout.strip() != "No requests are waiting."
 
 
-def _release(entry: str) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed", why)
+def _release(entry: str, released_by_run: set[str]) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed", why)
+    if entry in released_by_run:
+        return "gone", ""
     run = RUN.fullmatch(entry)
     try:
         r = _simlock(["release", "--run", entry[4:]] if run else ["release", entry])
@@ -993,7 +995,10 @@ def _release(entry: str) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed",
         return "removed", ""
     try:  # a run's release exits 0 also when it held nothing: its lease and request ids tell
         d = json.loads(r.stdout)
-        return ("removed", "") if d.get("leaseIds") or d.get("requestIds") else ("gone", "")
+        lease_ids = d.get("leaseIds")
+        if isinstance(lease_ids, list):
+            released_by_run.update(lease_id for lease_id in lease_ids if isinstance(lease_id, str) and LEASE.fullmatch(lease_id))
+        return ("removed", "") if lease_ids or d.get("requestIds") else ("gone", "")
     except (ValueError, AttributeError):
         return "removed", ""
 
@@ -1067,9 +1072,16 @@ def remove_simulators(worktree: str | Path) -> tuple[list[str], list[str], list[
             devices = simulator_devices()
         except RuntimeError as e:
             listing = str(e)
+    released_by_run: set[str] = set()
+    run_results = {entry: _release(entry, released_by_run) for entry in entries if RUN.fullmatch(entry)}
     for entry in entries:
         if _simlock_entry(entry) or PLATFORM_DEVICE.fullmatch(entry):
-            state, why = _release(entry) if _simlock_entry(entry) else _delete_platform_device(entry)
+            if entry in run_results:
+                state, why = run_results[entry]
+            elif LEASE.fullmatch(entry):
+                state, why = _release(entry, released_by_run)
+            else:
+                state, why = _delete_platform_device(entry)
             if state == "owed":
                 owed.append({"sim": entry, "why": why})
             else:
