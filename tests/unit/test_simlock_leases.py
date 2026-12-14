@@ -102,19 +102,52 @@ def sim_line(text):
 
 # ---- no text tells an agent to create a device itself ----
 
-def test_raw_pattern_knows_the_wrapped_form():
+def test_raw_pattern_knows_the_wrapped_forms():
     assert RAW.search("run `xcrun simctl create <name>`") and RAW.search("(`xcrun simctl create` or `clone`)")
     assert RAW.search("xcrun simctl erase <udid>") and RAW.search("simctl boot X")
     assert not RAW.search("simlock simctl boot X") and not RAW.search("xcrun simctl list devices")
+    assert not RAW.search("simctl-watch boot X") and not RAW.search("`<simctl-watch> erase <that name>`")
 
 
-def test_only_the_checker_platform_rule_names_raw_device_commands():
-    hits = [(f.relative_to(ROOT).as_posix(), n, line) for f, t in texts() for n, line in enumerate(t.splitlines(), 1) if RAW.search(line)]
-    assert [f"{f}:{n}" for f, n, line in hits if not (f == "agents/checker.md" and line == platform_bullet())] == []
-    assert len(hits) == 1
+def test_no_text_names_a_raw_device_command():
+    assert [f"{f.relative_to(ROOT).as_posix()}:{n}" for f, t in texts() for n, line in enumerate(t.splitlines(), 1) if RAW.search(line)] == []
 
 
-# ---- watchOS and visionOS: Simlock serves only iOS runtimes, so the checker keeps a device named after the platform ----
+# ---- watchOS and visionOS: Simlock serves only iOS runtimes, so the checker goes through max-core's simctl-watch ----
+
+class Watch:
+    STAND_IN = """import json, sys
+from pathlib import Path
+here = Path(__file__).parent
+with open(here / "watch.log", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+names = json.loads((here / "watch.json").read_text())
+verb, name = sys.argv[1], sys.argv[2]
+fail = (here / "watch_fail").read_text() if (here / "watch_fail").exists() else ""
+if verb == "delete" and fail:
+    sys.stderr.write(json.dumps({"schema_version": 1, "error": fail, "message": "no"}) + "\\n"); sys.exit(2 if fail != "simctl" else 149)
+if name not in names:
+    sys.stderr.write(json.dumps({"schema_version": 1, "error": "not_found", "message": repr(name) + " matches no device"}) + "\\n"); sys.exit(2)
+if verb == "delete":
+    names.remove(name); (here / "watch.json").write_text(json.dumps(names))
+print(json.dumps({"schema_version": 1, "verb": verb, "udid": "U", "name": name})); sys.exit(0)
+"""
+
+    def __init__(self, lock, monkeypatch, *names):
+        self.path = lock.path
+        (self.path / "watch.py").write_text(self.STAND_IN)
+        (self.path / "watch.json").write_text(json.dumps(list(names)))
+        launcher = self.path / "simctl-watch"
+        launcher.write_text(f"#!/bin/sh\nexec {sys.executable} {self.path / 'watch.py'} \"$@\"\n")
+        launcher.chmod(0o755)
+        monkeypatch.setenv("SUPERLITE_SIMCTL_WATCH", str(launcher))
+
+    def names(self):
+        return json.loads((self.path / "watch.json").read_text())
+
+
+WATCH, VISION = "sl-check-watchOS-wt", "sl-check-visionOS-wt"
+
 
 def platform_bullet():
     lines = [x for x in section("Simulators (iOS, iPadOS, watchOS, visionOS)").splitlines() if PLATFORM_NAME in x]
@@ -122,45 +155,83 @@ def platform_bullet():
     return lines[0]
 
 
-def test_platform_device_is_named_after_its_platform():
+def test_platform_device_goes_through_simctl_watch():
     s = platform_bullet()
-    for want in ("`sl-check-watchOS-<basename of ROOT>`", "`sl-check-visionOS-<basename of ROOT>`",
-                 "`xcrun simctl create <that name> <device type> <runtime id>`", "`xcrun simctl bootstatus <that name> -b`",
-                 "by that name, never by its UDID", NOTE,
-                 "`<name> (kept)`"):
+    for want in ("`sl-check-watchOS-<basename of ROOT>`", "`sl-check-visionOS-<basename of ROOT>`", NOTE,
+                 "`~/github/max-core/tools/simctl-watch`", "~/github/max-core/tools/simctl-watch.md",
+                 "`<simctl-watch> ensure <that name> <device type> <runtime>`", "`<simctl-watch> erase <that name>`",
+                 "`<simctl-watch> boot <that name>`", "`<simctl-watch> bootstatus <that name>`",
+                 "`<simctl-watch> shutdown <that name>`", "`<name> (kept)`"):
         assert want in s, want
-    assert "<udid>" not in s
-    for m in re.finditer(r"`xcrun simctl (\w+)([^`]*)`", s):
-        assert m.group(1) == "list" or "<that name>" in m.group(2), m.group(0)
+    assert "xcrun simctl" not in s.replace("`xcrun simctl <subcommand> <udid> ...`", "") and " -b" not in s
 
 
 def test_platform_name_is_recorded_before_the_device_exists():
     s = platform_bullet()
-    record = s.index("First append that name as one line to `<ROOT>/.superlite/simulators.txt`")
-    assert record < s.index("xcrun simctl list devices") < s.index("xcrun simctl create")
+    assert s.index("First append that name as one line to `<ROOT>/.superlite/simulators.txt`") < s.index("<simctl-watch> ensure")
 
 
 def test_platform_device_is_recreated_when_it_does_not_match_the_brief():
     s = platform_bullet()
-    assert "`xcrun simctl list -j devices <that name>`" in s
-    assert "its `deviceTypeIdentifier` is the brief's device type and, when the brief names a runtime, it sits under that runtime" in s
-    assert "else `xcrun simctl delete <that name>` and create it again" in s
+    assert 'Exit 2 with `"error": "mismatch"` on stderr' in s and "`<simctl-watch> delete <that name>`, then `ensure` again" in s
+    assert "deviceTypeIdentifier" not in s
+
+
+def test_platform_boot_retries_while_two_are_booted():
+    s = platform_bullet()
+    assert "Exit 75 from `boot` means two watchOS or visionOS simulators already run" in s
+    assert "retry it every 30 s for at most 5 minutes" in s
+    assert "still 75: each check that needs the device is NOT REACHABLE, naming that" in s
 
 
 def test_limits_point_to_the_platform_rule():
     lim = (ROOT / "docs" / "simulator-limits.md").read_text(encoding="utf-8")
     lines = [x for x in lim.splitlines() if "sl-check-watchOS-" in x]
     assert len(lines) == 1 and "sl-check-visionOS-" in lines[0] and NOTE in lines[0] and "`agents/checker.md`, Simulators" in lines[0]
+    assert "simctl-watch" in lines[0]
 
 
-def test_cleanup_deletes_a_platform_device_by_name(lock):
-    name = "sl-check-watchOS-wt"
-    (lock.path / "devices.json").write_text(json.dumps({"devices": {"rt": [{"udid": UDID, "name": name}, {"udid": UDID[:-1] + "B", "name": "iPhone 17"}]}}))
+def test_simctl_watch_argv_override(monkeypatch):
+    monkeypatch.setenv("SUPERLITE_SIMCTL_WATCH", "py 'a b'")
+    assert trees.simctl_watch_argv() == ["py", "a b"]
+    monkeypatch.delenv("SUPERLITE_SIMCTL_WATCH")
+    assert trees.simctl_watch_argv() == [str(Path.home() / "github" / "max-core" / "tools" / "simctl-watch")]
+
+
+def test_cleanup_deletes_platform_devices_through_simctl_watch(lock, monkeypatch):
+    watch = Watch(lock, monkeypatch, WATCH, "sl-check-watchOS-other")
     lock.hold(LEASE_A)
-    lock.ledger(f"{LEASE_A}\n{name}\n")
-    assert trees.listed_simulators(lock.worktree) == [LEASE_A, name]
-    assert trees.remove_simulators(lock.worktree) == ([LEASE_A, name], [], [])
-    assert lock.log("simctl.log") == ["list devices -j", f"shutdown {UDID}", f"delete {UDID}"]
+    lock.ledger(f"{LEASE_A}\n{WATCH}\n{VISION}\n")
+    assert trees.listed_simulators(lock.worktree) == [LEASE_A, WATCH, VISION]
+    assert trees.remove_simulators(lock.worktree) == ([LEASE_A, WATCH], [VISION], [])
+    assert watch.names() == ["sl-check-watchOS-other"]
+    assert lock.log("watch.log") == [f"shutdown {WATCH}", f"delete {WATCH}", f"shutdown {VISION}", f"delete {VISION}"]
+    assert lock.log("simctl.log") == []
+
+
+@pytest.mark.parametrize("error, why", [("refused", "delete failed: refused"), ("ambiguous", "delete failed: ambiguous"), ("simctl", "delete failed: simctl")])
+def test_failed_platform_delete_is_owed(lock, monkeypatch, error, why):
+    watch = Watch(lock, monkeypatch, WATCH)
+    (lock.path / "watch_fail").write_text(error)
+    lock.ledger(f"{WATCH}\n")
+    assert trees.remove_simulators(lock.worktree) == ([], [], [{"sim": WATCH, "why": why}])
+    assert watch.names() == [WATCH]
+
+
+def test_simctl_watch_missing_program(lock, monkeypatch):
+    lock.ledger(f"{WATCH}\n")
+    monkeypatch.setenv("SUPERLITE_SIMCTL_WATCH", str(lock.path / "no-such-program"))
+    removed, gone, owed = trees.remove_simulators(lock.worktree)
+    assert removed == [] and gone == [] and owed[0]["sim"] == WATCH and owed[0]["why"].startswith("simctl-watch not runnable: ")
+    assert lock.log("simctl.log") == []
+
+
+def test_other_names_keep_the_older_ledger_path(lock, monkeypatch):
+    Watch(lock, monkeypatch)
+    (lock.path / "devices.json").write_text(json.dumps({"devices": {"rt": [{"udid": UDID, "name": "sl-check-wt"}]}}))
+    lock.ledger("sl-check-wt\n")
+    assert trees.remove_simulators(lock.worktree) == (["sl-check-wt"], [], [])
+    assert lock.log("simctl.log") == ["list devices -j", f"shutdown {UDID}", f"delete {UDID}"] and lock.log("watch.log") == []
 
 
 # ---- the checker leases and releases ----
@@ -265,7 +336,7 @@ def test_present_leases(lock):
 def test_owed_line_names_the_release_command():
     line = backlog_shipped.simulators_owed_line("B1", [{"sim": LEASE_A, "why": "release failed: FORBIDDEN"}])
     assert line == (f"B1 simulators owed: {LEASE_A} (release failed: FORBIDDEN); release each with simlock release <lease id> "
-                    "(run:<id>: simlock release --run <id>; a device: xcrun simctl delete <udid or name>), then sl backlog status")
+                    "(run:<id>: simlock release --run <id>; sl-check-watchOS- or sl-check-visionOS-: ~/github/max-core/tools/simctl-watch delete <name>; another device: xcrun simctl delete <udid>), then sl backlog status")
 
 
 # ---- a run id, recorded before the lease request, also releases a queued or booting request ----
@@ -317,11 +388,11 @@ def test_lead_brief_points_to_the_platform_rules():
     line = sim_line(lead_brief())
     assert PLATFORM_RULES in line and "each run id and each watchOS or visionOS device name before its first use" in line
     assert "and never create, clone, boot or erase one yourself" not in line
-    assert "(`simlock release --run <run id>`)" in line and "delete each listed device by its name" in line
+    assert "(`simlock release --run <run id>`)" in line and "delete each listed device (`~/github/max-core/tools/simctl-watch delete <name>`)" in line
 
 
 def test_fleet_bullet_names_freeze_for_leases_and_devices():
     lines = (ROOT / "skills" / "subagent-driven-development" / "fleet.md").read_text(encoding="utf-8").splitlines()
     s = next(x for x in lines if x.startswith("- Checker: `--role checker`"))
     assert "follow the simulator rules of its platform" in s and "never create or clone one" not in s
-    assert "release each lease its `Simulators:` line marks `held` (`simlock release <lease id>`) and delete each device it marks `kept` (`xcrun simctl delete <name>`)" in s
+    assert "release each lease its `Simulators:` line marks `held` (`simlock release <lease id>`) and delete each device it marks `kept` (`~/github/max-core/tools/simctl-watch delete <name>`)" in s

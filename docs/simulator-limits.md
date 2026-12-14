@@ -24,7 +24,7 @@ Seen: once, 2026-11-11, superlite 1.5.109, in a lead's pre-plan screenshot step 
 - **Build.** `maxapp build` needs a `.maxapp` file at the project root; without one it cannot build the watch target. Build with plain `xcodebuild` and `-destination 'platform=watchOS Simulator,id=<udid>'`. Where `xcodebuild` on `PATH` is the build-slot shim, the direct call still waits for a build slot.
 - **Typing.** `rocketsim interact type` types nothing into the watchOS system text input sheet. What worked: the Xcode MCP's `DeviceInteractionSynthesize` with `sender keyboard kbd <text>`.
 - **Sessions.** An Xcode MCP DeviceInteraction session is lost after each app relaunch. Start a new session after every relaunch, before the next tap or text.
-- **Simulators.** Simlock serves only iOS runtimes (`~/github/max-core/environment/simlock.md`), so a watchOS or visionOS check runs on the worktree's own device, `sl-check-watchOS-<root>` or `sl-check-visionOS-<root>`, created and addressed by that name (`agents/checker.md`, Simulators). A watch simulator cannot be cloned.
+- **Simulators.** Simlock serves only iOS runtimes (`~/github/max-core/environment/simlock.md`), so a watchOS or visionOS check runs on the worktree's own device, `sl-check-watchOS-<root>` or `sl-check-visionOS-<root>`, created, booted, erased and deleted only through max-core's `simctl-watch` (`agents/checker.md`, Simulators). A watch simulator cannot be cloned.
 - **Xcode MCP.** The Xcode MCP server disconnected mid-session. Untried: reconnect the server, then start a new DeviceInteraction session.
 
 ## iPad: rotation and rocketsim waits

@@ -666,7 +666,7 @@ def _levels(monkeypatch, free_gb, floor="20", warn="50"):
     if not hasattr(backlog_run, "simulators_owed_line"):
         def fake_line(bid, owed):
             return f"{bid} simulators owed: " + ", ".join(f"{o['sim']} ({o['why']})" for o in owed) + \
-                "; release each with simlock release <lease id> (run:<id>: simlock release --run <id>; a device: xcrun simctl delete <udid or name>), then sl backlog status"
+                "; release each with simlock release <lease id> (run:<id>: simlock release --run <id>; sl-check-watchOS- or sl-check-visionOS-: ~/github/max-core/tools/simctl-watch delete <name>; another device: xcrun simctl delete <udid>), then sl backlog status"
         monkeypatch.setattr(backlog_shipped, "simulators_owed_line", fake_line, raising=False)
 
 

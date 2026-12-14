@@ -22,8 +22,8 @@ removes the least recently written module cache entries until a number of bytes 
 refuses on a nearly full disk (`disk_levels` gives its two levels). Thresholds come from SUPERLITE_DISK_FLOOR_GB (20), SUPERLITE_DISK_WARN_GB (50) and
 SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .superlite/trees and the DerivedData home.
 Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` releases each listed
-Simlock lease (`lse_...`) and run (`run:<id>`, which also ends a queued request; `simlock_argv` is `simlock` or SUPERLITE_SIMLOCK) and shuts down and deletes each device listed by name (a checker's watchOS or visionOS
-device) or, in an older ledger, by UDID (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
+Simlock lease (`lse_...`) and run (`run:<id>`, which also ends a queued request; `simlock_argv` is `simlock` or SUPERLITE_SIMLOCK) deletes a checker's watchOS or visionOS device (`sl-check-watchOS-...`, `sl-check-visionOS-...`) through max-core's
+simctl-watch (`simctl_watch_argv`, SUPERLITE_SIMCTL_WATCH), and shuts down and deletes each device an older ledger lists by UDID or name (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
 `simulator_devices` lists the devices, `held_leases` the lease ids, `present_simulators` keeps the entries a lease or device still matches.
 Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree (files below the test's `__Snapshots__` folder whose folder path holds the test stem, B396; for a `File::test` selector only those named `<test>.*`);
 `sync_back` copies what a run changed in the tree, inside the task's Owns, back to the run root and refuses files the root changed meanwhile.
@@ -894,6 +894,7 @@ def disk_gate(path: str | Path) -> tuple[str, str]:  # -> ("ok" | "warn" | "refu
 SIMULATORS = Path(".superlite") / "simulators.txt"
 UDID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
 LEASE = re.compile(r"lse_[0-9A-Za-z_-]+")  # a Simlock lease id
+PLATFORM_DEVICE = re.compile(r"sl-check-(watchOS|visionOS)-.+")  # a checker's device, handled by max-core's simctl-watch
 RUN = re.compile(r"run:\S+")  # a Simlock run id a checker set before its lease request
 SIMCTL_TIMEOUT = 60  # seconds per simctl or simlock call
 
@@ -976,6 +977,32 @@ def _release(entry: str) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed",
         return "removed", ""
 
 
+def simctl_watch_argv() -> list[str]:
+    raw = os.environ.get("SUPERLITE_SIMCTL_WATCH", "")
+    return shlex.split(raw) if raw.strip() else [str(Path.home() / "github" / "max-core" / "tools" / "simctl-watch")]
+
+
+def _delete_platform_device(name: str) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed", why)
+    r = None
+    for verb in ("shutdown", "delete"):  # the shutdown result is ignored
+        try:
+            r = subprocess.run(simctl_watch_argv() + [verb, name], capture_output=True, text=True, timeout=SIMCTL_TIMEOUT)
+        except OSError as e:
+            return "owed", f"simctl-watch not runnable: {e}"
+        except subprocess.SubprocessError:
+            return "owed", f"simctl-watch {verb} timed out after {SIMCTL_TIMEOUT} s"
+    if r is None or r.returncode == 0:
+        return "removed", ""
+    error = ""
+    for line in reversed((r.stderr or "").splitlines()):  # its last JSON line names the error kind
+        try:
+            error = str(json.loads(line)["error"])
+            break
+        except (ValueError, KeyError, TypeError):
+            continue
+    return ("gone", "") if error == "not_found" else ("owed", f"delete failed: {error or _last_line(r.stderr) or f'exit {r.returncode}'}")
+
+
 def _last_line(text: str) -> str:
     lines = [x.strip() for x in (text or "").splitlines() if x.strip()]
     return (lines[-1] if lines else "")[:120]
@@ -1014,14 +1041,14 @@ def remove_simulators(worktree: str | Path) -> tuple[list[str], list[str], list[
     owed: list[dict[str, str]] = []
     devices: Mapping[str, str] = {}
     listing = ""
-    if any(not _simlock_entry(x) for x in entries):  # watchOS and visionOS device names, an older ledger's UDIDs
+    if any(not _simlock_entry(x) and not PLATFORM_DEVICE.fullmatch(x) for x in entries):  # an older ledger's UDIDs and names
         try:
             devices = simulator_devices()
         except RuntimeError as e:
             listing = str(e)
     for entry in entries:
-        if _simlock_entry(entry):
-            state, why = _release(entry)
+        if _simlock_entry(entry) or PLATFORM_DEVICE.fullmatch(entry):
+            state, why = _release(entry) if _simlock_entry(entry) else _delete_platform_device(entry)
             if state == "owed":
                 owed.append({"sim": entry, "why": why})
             else:
