@@ -15,6 +15,9 @@
   <img alt="parallel agents" src="https://img.shields.io/badge/parallel%20agents-up%20to%2018-c084fc">
 </p>
 
+> [!NOTE]
+> superlite has been frozen since 13 Dec 2026. It gets fixes only, no new features.
+
 ---
 
 ## What it is
