@@ -1271,7 +1271,7 @@ def test_owed_recorded_and_returned(bk, capsys, simctl, monkeypatch):
     monkeypatch.setattr(trees, "remove_simulators", lambda w: ([], [], owed), raising=False)
     ret = backlog_run.project_cleanup(bk.root, wt, "superlite/b1-t", "B1")
     line = backlog_run.simulators_owed_line("B1", owed)
-    assert ret is None and line == f"B1 simulators owed: {UDID} (delete failed: Unable to delete); delete each with xcrun simctl delete <udid>, then sl backlog status"
+    assert ret is None and line == f"B1 simulators owed: {UDID} (delete failed: Unable to delete); release each with simlock release <lease id> (run:<id>: simlock release --run <id>; sl-check-watchOS- or sl-check-visionOS-: ~/github/max-core/tools/simctl-watch delete <name>; another device: xcrun simctl delete <udid>), then sl backlog status"
     assert json.loads(bs_path(bk).read_text())["batches"][0]["simulators_owed"] == owed
     assert backlog_run.stored_owed_line(bk.root, "B1") == line
     # once nothing is owed any more, the key goes away
@@ -1285,7 +1285,7 @@ def bs_path(bk):
 
 
 def test_owed_line_examples():
-    assert backlog_run.simulators_owed_line("B2", [{"sim": "a", "why": "x"}, {"sim": "b", "why": "y"}]) == "B2 simulators owed: a (x), b (y); delete each with xcrun simctl delete <udid>, then sl backlog status"
+    assert backlog_run.simulators_owed_line("B2", [{"sim": "a", "why": "x"}, {"sim": "b", "why": "y"}]) == "B2 simulators owed: a (x), b (y); release each with simlock release <lease id> (run:<id>: simlock release --run <id>; sl-check-watchOS- or sl-check-visionOS-: ~/github/max-core/tools/simctl-watch delete <name>; another device: xcrun simctl delete <udid>), then sl backlog status"
 
 
 def test_owed_line_joins_cleanup_failure(bk, capsys, monkeypatch):

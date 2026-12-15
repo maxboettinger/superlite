@@ -14,7 +14,7 @@ from typing import Any
 from superlite.backlog import checks as bc
 from superlite.core import ship_tool
 from superlite.feedback.rules import NOTE_HEAD  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
-from superlite.fleet.brief_rules import BUILD_TAIL, CHECKPOINT_RULE, CODE_RULE, CONFLICT_RULE, FIX_ROUND, GATE_RULE, HOST_RULE, REF_READ, REF_READ_1089, TOOL, WAVE_WAIT, research_reads  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from superlite.fleet.brief_rules import BUILD_TAIL, CHECKER_RUNTIME, CHECKPOINT_RULE, CODE_RULE, CONFLICT_RULE, FIX_ROUND, GATE_RULE, HOST_RULE, REF_READ, REF_READ_1089, TOOL, WAVE_WAIT, research_reads  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from superlite.workflow.briefs import OUT_TOKEN, is_shared_path, lock_args, LOCK_WORDS, outside_paths, REF_SHARED, shared_paths  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 
@@ -453,9 +453,10 @@ def lead_brief(batch: dict[str, Any], ctx: dict[str, Any]) -> str:
         out.append(PLAN_END)
         return "\n".join(out) + "\n"
     sim = f"{ctx['worktree']}/.superlite/simulators.txt" if ctx.get("worktree") else ".superlite/simulators.txt of your worktree"
-    out.append("Simulators: append the UDID of each simulator you or a worker creates (`xcrun simctl create` or `clone`; a checker's "
-               f"`Simulators:` line marks its created ones) as one line to {sim}; never list one you did not create; erase a clone before its first boot (`xcrun simctl erase <udid>`); ship cleanup "
-               "shuts down and deletes each listed one; copy this sentence into every worker brief.")
+    out.append("Simulators: a checker follows the platform rules of agents/checker.md (Simulators), which lease an iOS or iPadOS simulator from Simlock (rules: ~/github/max-core/environment/simlock.md) and keep a named device for watchOS and visionOS; "
+               f"{CHECKER_RUNTIME}; no one else creates, clones, boots or erases a simulator; "
+               f"append each lease id as soon as Simlock grants it, and each run id and each watchOS or visionOS device name before its first use (a checker appends its own), as one line to {sim}; never list one that is not yours; "
+               "ship cleanup releases each listed lease and run and deletes each listed device by its name, where one already gone counts as done; copy this sentence into every worker brief.")
     out.append(WAVE_WAIT.format(sl=sl))
     out.append(QUESTION_CAP)
     out.append("Escalate a new major decision: let running workers finish, write .superlite/question.json in the "

@@ -39,12 +39,12 @@ from superlite.workflow import findings, plan_tools, pt_review
 
 
 # --- checker_captures_1495 ------------------------------------------------------------------------------------------
-# #1495: a checker captures by window id only, and never boots a clone that still holds its source's sign-ins.
+# #1495: a checker captures by window id only, and leases a fresh simulator from Simlock, never a clone that holds its source's sign-ins.
 
 ROOT = Path(__file__).resolve().parents[2]
 SDD = ROOT / "skills" / "subagent-driven-development"
 CAPTURE = "a window of the checked process, by its window id (`screencapture -x -l <window id> <file>`)"
-CLONE = "erase a clone before its first boot (`xcrun simctl erase <udid>`)"
+LEASE = "never create, clone, boot or erase one yourself"
 KILL_HOOK = ROOT / "hooks" / "block-unsafe-kill"
 BASH = shutil.which("bash")
 
@@ -101,18 +101,18 @@ def test_window_id_command_passes_the_hook():
         assert r.returncode == 0, (cmd, r.stderr)
 
 
-def test_clone_erased_before_first_boot():
+def test_simulator_leased_never_cloned():
     s = checker("Simulators (iOS, iPadOS, watchOS, visionOS)")
-    assert CLONE in s
-    assert "also when the project's own instructions make one" in s
-    assert s.index("xcrun simctl create") < s.index(CLONE)
+    assert f"lease your simulator from Simlock and {LEASE}." in s
+    assert "the UDID of a fresh, booted device" in s
 
 
 def test_start_state_before_any_input():
     s = checker("Simulators (iOS, iPadOS, watchOS, visionOS)")
     assert "Before you enter or send anything, the app's first screenshot must show it signed out and unpaired" in s
     assert "enter and send nothing" in s
-    assert "a fresh `sl-check-<basename of ROOT>-<n>`" in s
+    assert "terminate it using the target's platform command" in s
+    assert "mark the check NOT REACHABLE" in s
 
 
 def test_signed_in_only_with_brief_test_data():
@@ -122,8 +122,8 @@ def test_signed_in_only_with_brief_test_data():
 
 
 def test_same_clauses_everywhere():
-    assert CAPTURE in limits() and CLONE in limits()
-    assert CAPTURE in fleet_bullet() and CLONE in fleet_bullet()
+    assert CAPTURE in limits() and "lease the simulator from Simlock" in limits() and "never clone one" in limits()
+    assert CAPTURE in fleet_bullet() and "follow the simulator rules of its platform" in fleet_bullet()
     assert "the test data a signed-in check may use" in fleet_bullet()
 
 
@@ -134,12 +134,12 @@ def test_limits_offer_no_bare_screencapture():
 
 
 @pytest.mark.parametrize("mod", [backlog_brief, fleet_lead])
-def test_lead_brief_sentence_names_the_clone_rule(mod):
+def test_lead_brief_sentence_names_the_lease_rule(mod):
     src = Path(mod.__file__).read_text(encoding="utf-8")
     joined = re.sub(r'"\s*\n\s*f?"', "", src)
-    sims = [x for x in joined.splitlines() if "Simulators: append the UDID" in x]
+    sims = [x for x in joined.splitlines() if "Simulators: a checker follows the platform rules of agents/checker.md (Simulators)" in x]
     assert len(sims) == 1
-    assert f"never list one you did not create; {CLONE}; " in sims[0]
+    assert "no one else creates, clones, boots or erases a simulator; " in sims[0] and "never list one that is not yours; " in sims[0]
     assert "copy this sentence into every worker brief" in sims[0]
 
 

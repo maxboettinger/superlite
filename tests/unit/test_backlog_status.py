@@ -666,7 +666,7 @@ def _levels(monkeypatch, free_gb, floor="20", warn="50"):
     if not hasattr(backlog_run, "simulators_owed_line"):
         def fake_line(bid, owed):
             return f"{bid} simulators owed: " + ", ".join(f"{o['sim']} ({o['why']})" for o in owed) + \
-                "; delete each with xcrun simctl delete <udid>, then sl backlog status"
+                "; release each with simlock release <lease id> (run:<id>: simlock release --run <id>; sl-check-watchOS- or sl-check-visionOS-: ~/github/max-core/tools/simctl-watch delete <name>; another device: xcrun simctl delete <udid>), then sl backlog status"
         monkeypatch.setattr(backlog_shipped, "simulators_owed_line", fake_line, raising=False)
 
 
@@ -746,6 +746,34 @@ def test_status_owed_kept_when_list_fails(monkeypatch, tmp_path, capsys):
     owed = [x for x in lines if "simulators owed" in x]
     assert len(owed) == 1 and U1 in owed[0] and U2 in owed[0]
     assert len(backlog_state.load(backlog_state.path(tmp_path))["batches"][0]["simulators_owed"]) == 2
+
+
+def test_status_preserves_a_failed_run_release_until_its_request_and_lease_are_gone(monkeypatch, tmp_path, capsys):
+    run_id = "slrun-ef9f251c-d683-4fcc-96a1-62133d0afc41"
+    owed = [{"sim": f"run:{run_id}", "why": "release failed: FORBIDDEN"}]
+    responses = {"--requests": "Request req_1: checker, ios class medium, queued at 1, waiting 2s", "--leases": "[]"}
+
+    def fake_simlock(args):
+        assert args[0] == "list"
+        return subprocess.CompletedProcess(args, 0, responses[args[1]], "")
+
+    monkeypatch.setattr(trees, "_simlock", fake_simlock)
+    _levels(monkeypatch, 90.0)
+    lines = _status(monkeypatch, tmp_path, capsys, [_shipped("B7", owed)])
+    assert any(f"simulators owed: run:{run_id}" in line for line in lines)
+    state = backlog_state.path(tmp_path)
+    assert backlog_state.load(state)["batches"][0]["simulators_owed"] == owed
+
+    responses["--requests"] = "No requests are waiting."
+    responses["--leases"] = json.dumps([{"id": "lse_active", "runId": run_id}])
+    assert backlog.cmd_status(argparse.Namespace(all=False)) == 0
+    assert f"simulators owed: run:{run_id}" in capsys.readouterr().out
+    assert backlog_state.load(state)["batches"][0]["simulators_owed"] == owed
+
+    responses["--leases"] = "[]"
+    assert backlog.cmd_status(argparse.Namespace(all=False)) == 0
+    assert "simulators owed" not in capsys.readouterr().out
+    assert "simulators_owed" not in backlog_state.load(state)["batches"][0]
 
 
 def test_status_owed_all_present_does_not_write(monkeypatch, tmp_path, capsys):

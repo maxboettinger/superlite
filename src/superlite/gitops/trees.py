@@ -21,9 +21,10 @@ build folders in a removed worktree's Claude Code session scratchpads (#614), `s
 removes the least recently written module cache entries until a number of bytes is free, `relieve_module_cache` does that toward the warn level of the cache's own volume and pauses after an eviction that freed no space, `module_cache_turn` gives one process per 10 minutes and DerivedData home the automatic walk of the module cache, `disk_shortfall` is the gap to the warn level, `disk_gate`
 refuses on a nearly full disk (`disk_levels` gives its two levels). Thresholds come from SUPERLITE_DISK_FLOOR_GB (20), SUPERLITE_DISK_WARN_GB (50) and
 SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .superlite/trees and the DerivedData home.
-Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` shuts down and
-deletes each listed one (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
-`simulator_devices` lists the devices, `present_simulators` keeps the entries a device still matches.
+Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` releases each listed
+Simlock lease (`lse_...`) and run (`run:<id>`, which also ends a queued request; `simlock_argv` is `simlock` or SUPERLITE_SIMLOCK) deletes a checker's watchOS or visionOS device (`sl-check-watchOS-...`, `sl-check-visionOS-...`) through max-core's
+simctl-watch (`simctl_watch_argv`, SUPERLITE_SIMCTL_WATCH), and shuts down and deletes each device an older ledger lists by UDID or name (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
+`simulator_devices` lists the devices, `held_leases` the lease and run ids, and `present_simulators` also keeps owed runs while requests may still be waiting.
 Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree (files below the test's `__Snapshots__` folder whose folder path holds the test stem, B396; for a `File::test` selector only those named `<test>.*`);
 `sync_back` copies what a run changed in the tree, inside the task's Owns, back to the run root and refuses files the root changed meanwhile.
 Stdlib only.
@@ -892,7 +893,10 @@ def disk_gate(path: str | Path) -> tuple[str, str]:  # -> ("ok" | "warn" | "refu
 
 SIMULATORS = Path(".superlite") / "simulators.txt"
 UDID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
-SIMCTL_TIMEOUT = 60  # seconds per simctl call
+LEASE = re.compile(r"lse_[0-9A-Za-z_-]+")  # a Simlock lease id
+PLATFORM_DEVICE = re.compile(r"sl-check-(watchOS|visionOS)-.+")  # a checker's device, handled by max-core's simctl-watch
+RUN = re.compile(r"run:\S+")  # a Simlock run id a checker set before its lease request
+SIMCTL_TIMEOUT = 60  # seconds per simctl or simlock call
 
 
 def listed_simulators(worktree: str | Path) -> list[str]:  # -> entries in order, deduplicated
@@ -906,7 +910,7 @@ def listed_simulators(worktree: str | Path) -> list[str]:  # -> entries in order
         if not line or line.startswith(("#", "-")) or any(ord(c) < 32 or ord(c) == 127 for c in line):
             continue
         first = line.split()[0]
-        entry = first.upper() if UDID.fullmatch(first) else line
+        entry = first.upper() if UDID.fullmatch(first) else first if _simlock_entry(first) else line
         if entry not in out:
             out.append(entry)
     return out
@@ -915,6 +919,114 @@ def listed_simulators(worktree: str | Path) -> list[str]:  # -> entries in order
 def simctl_argv() -> list[str]:
     raw = os.environ.get("SUPERLITE_SIMCTL", "")
     return shlex.split(raw) if raw.strip() else ["xcrun", "simctl"]
+
+
+def simlock_argv() -> list[str]:
+    raw = os.environ.get("SUPERLITE_SIMLOCK", "")
+    return shlex.split(raw) if raw.strip() else ["simlock"]
+
+
+def _simlock(args: Sequence[str]) -> subprocess.CompletedProcess[str]:  # raises RuntimeError(one-line reason) when it cannot run
+    try:
+        return subprocess.run(simlock_argv() + list(args), capture_output=True, text=True, timeout=SIMCTL_TIMEOUT)
+    except OSError as e:
+        raise RuntimeError(f"simlock not runnable: {e}")
+    except subprocess.SubprocessError:
+        raise RuntimeError(f"simlock {args[0]} timed out after {SIMCTL_TIMEOUT} s")
+
+
+def _simlock_error(r: subprocess.CompletedProcess[str]) -> str:  # the code of Simlock's JSON error line, else its last output line
+    for line in reversed((r.stderr or "").splitlines()):
+        try:
+            return str(json.loads(line)["error"]["code"])
+        except (ValueError, KeyError, TypeError):
+            continue
+    return _last_line(r.stderr + chr(10) + r.stdout) or f"exit {r.returncode}"
+
+
+def _simlock_entry(entry: str) -> bool:  # a lease id or a `run:<id>` entry, released through Simlock
+    return bool(LEASE.fullmatch(entry) or RUN.fullmatch(entry))
+
+
+def held_leases() -> set[str]:  # -> every held lease id and `run:<id>` of a held lease; raises RuntimeError(one-line reason)
+    r = _simlock(["list", "--leases"])
+    if r.returncode != 0:
+        raise RuntimeError(f"simlock list failed: {_simlock_error(r)}")
+    try:
+        leases = json.loads(r.stdout)
+        if not isinstance(leases, list):
+            raise ValueError
+        held: set[str] = set()
+        for lease in leases:
+            if not isinstance(lease, dict):
+                raise ValueError
+            lease_id = lease.get("id")
+            run_id = lease.get("runId")
+            if not isinstance(lease_id, str) or not lease_id or (run_id is not None and not isinstance(run_id, str)):
+                raise ValueError
+            held.add(lease_id)
+            if run_id:
+                held.add(f"run:{run_id}")
+        return held
+    except ValueError:
+        raise RuntimeError("simlock list gave no lease JSON")
+
+
+def _requests_may_be_waiting() -> bool:
+    r = _simlock(["list", "--requests"])
+    if r.returncode != 0:
+        raise RuntimeError(f"simlock list requests failed: {_simlock_error(r)}")
+    # Simlock lists queued and starting requests as text without run IDs. Only its empty message rules them out.
+    return r.stdout.strip() != "No requests are waiting."
+
+
+def _release(entry: str, released_by_run: set[str]) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed", why)
+    if entry in released_by_run:
+        return "gone", ""
+    run = RUN.fullmatch(entry)
+    try:
+        r = _simlock(["release", "--run", entry[4:]] if run else ["release", entry])
+    except RuntimeError as e:
+        return "owed", str(e)
+    if r.returncode != 0:
+        code = _simlock_error(r)
+        return ("gone", "") if not run and code == "UNKNOWN_LEASE" else ("owed", f"release failed: {code}")
+    if not run:
+        return "removed", ""
+    try:  # a run's release exits 0 also when it held nothing: its lease and request ids tell
+        d = json.loads(r.stdout)
+        lease_ids = d.get("leaseIds")
+        if isinstance(lease_ids, list):
+            released_by_run.update(lease_id for lease_id in lease_ids if isinstance(lease_id, str) and LEASE.fullmatch(lease_id))
+        return ("removed", "") if lease_ids or d.get("requestIds") else ("gone", "")
+    except (ValueError, AttributeError):
+        return "removed", ""
+
+
+def simctl_watch_argv() -> list[str]:
+    raw = os.environ.get("SUPERLITE_SIMCTL_WATCH", "")
+    return shlex.split(raw) if raw.strip() else [str(Path.home() / "github" / "max-core" / "tools" / "simctl-watch")]
+
+
+def _delete_platform_device(name: str) -> tuple[str, str]:  # -> ("removed" | "gone" | "owed", why)
+    r = None
+    for verb in ("shutdown", "delete"):  # the shutdown result is ignored
+        try:
+            r = subprocess.run(simctl_watch_argv() + [verb, name], capture_output=True, text=True, timeout=SIMCTL_TIMEOUT)
+        except OSError as e:
+            return "owed", f"simctl-watch not runnable: {e}"
+        except subprocess.SubprocessError:
+            return "owed", f"simctl-watch {verb} timed out after {SIMCTL_TIMEOUT} s"
+    if r is None or r.returncode == 0:
+        return "removed", ""
+    error = ""
+    for line in reversed((r.stderr or "").splitlines()):  # its last JSON line names the error kind
+        try:
+            error = str(json.loads(line)["error"])
+            break
+        except (ValueError, KeyError, TypeError):
+            continue
+    return ("gone", "") if error == "not_found" else ("owed", f"delete failed: {error or _last_line(r.stderr) or f'exit {r.returncode}'}")
 
 
 def _last_line(text: str) -> str:
@@ -950,14 +1062,34 @@ def remove_simulators(worktree: str | Path) -> tuple[list[str], list[str], list[
     entries = listed_simulators(worktree)
     if not entries:
         return [], [], []
-    try:
-        devices = simulator_devices()
-    except RuntimeError as e:
-        return [], [], [{"sim": x, "why": str(e)} for x in entries]
     removed: list[str] = []
     gone: list[str] = []
     owed: list[dict[str, str]] = []
+    devices: Mapping[str, str] = {}
+    listing = ""
+    if any(not _simlock_entry(x) and not PLATFORM_DEVICE.fullmatch(x) for x in entries):  # an older ledger's UDIDs and names
+        try:
+            devices = simulator_devices()
+        except RuntimeError as e:
+            listing = str(e)
+    released_by_run: set[str] = set()
+    run_results = {entry: _release(entry, released_by_run) for entry in entries if RUN.fullmatch(entry)}
     for entry in entries:
+        if _simlock_entry(entry) or PLATFORM_DEVICE.fullmatch(entry):
+            if entry in run_results:
+                state, why = run_results[entry]
+            elif LEASE.fullmatch(entry):
+                state, why = _release(entry, released_by_run)
+            else:
+                state, why = _delete_platform_device(entry)
+            if state == "owed":
+                owed.append({"sim": entry, "why": why})
+            else:
+                (removed if state == "removed" else gone).append(entry)
+            continue
+        if listing:
+            owed.append({"sim": entry, "why": listing})
+            continue
         found = _matches(entry, devices)
         if not found:
             gone.append(entry)
@@ -985,12 +1117,19 @@ def remove_simulators(worktree: str | Path) -> tuple[list[str], list[str], list[
     return removed, gone, owed
 
 
-def present_simulators(sims: Sequence[str]) -> list[str] | None:  # -> the entries a device still matches, or None when the list fails
+def present_simulators(sims: Sequence[str]) -> list[str] | None:  # -> entries still present or possibly waiting, or None when a list fails
+    leases = [s for s in sims if _simlock_entry(s)]
+    runs = [s for s in leases if RUN.fullmatch(s)]
     try:
-        devices = simulator_devices()
+        # Read requests first so a request becoming a lease between the two reads can still be found.
+        waiting = bool(runs) and _requests_may_be_waiting()
+        held = held_leases() if leases else set()
+        if waiting:
+            held.update(runs)
+        devices = simulator_devices() if len(leases) < len(sims) else {}
     except RuntimeError:
         return None
-    return [s for s in sims if _matches(s, devices)]
+    return [s for s in sims if (s in held if _simlock_entry(s) else _matches(s, devices))]
 
 
 def _tree_count(root: str | Path) -> int:  # task trees (folders holding .git) under .superlite/trees

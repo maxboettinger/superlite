@@ -1169,7 +1169,7 @@ def disk_low(root: str | Path) -> bool:
 
 
 def owed_lines(d: dict[str, Any], bs: ModuleType) -> list[str]:
-    """One line per batch that still owes simulators; one `simctl list` re-read drops the gone ones (#672)."""
+    """Keep owed simulators until the device, lease or pending request is confirmed gone (#672)."""
     owed = {b["id"]: list(b["simulators_owed"]) for b in d["batches"] if b.get("simulators_owed")}
     if not owed:
         return []

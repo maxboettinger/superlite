@@ -24,7 +24,7 @@ Seen: once, 2026-11-11, superlite 1.5.109, in a lead's pre-plan screenshot step 
 - **Build.** `maxapp build` needs a `.maxapp` file at the project root; without one it cannot build the watch target. Build with plain `xcodebuild` and `-destination 'platform=watchOS Simulator,id=<udid>'`. Where `xcodebuild` on `PATH` is the build-slot shim, the direct call still waits for a build slot.
 - **Typing.** `rocketsim interact type` types nothing into the watchOS system text input sheet. What worked: the Xcode MCP's `DeviceInteractionSynthesize` with `sender keyboard kbd <text>`.
 - **Sessions.** An Xcode MCP DeviceInteraction session is lost after each app relaunch. Start a new session after every relaunch, before the next tap or text.
-- **Simulators.** `xcrun simctl clone` refuses a watch simulator. Create a per-worktree watch simulator with `xcrun simctl create <name> <watch device type> <watchOS runtime>` instead.
+- **Simulators.** Simlock serves only iOS runtimes (`~/github/max-core/environment/simlock.md`), so a watchOS or visionOS check runs on the worktree's own device, `sl-check-watchOS-<root>` or `sl-check-visionOS-<root>`, created, booted, erased and deleted only through max-core's `simctl-watch` (`agents/checker.md`, Simulators). A watch simulator cannot be cloned.
 - **Xcode MCP.** The Xcode MCP server disconnected mid-session. Untried: reconnect the server, then start a new DeviceInteraction session.
 
 ## iPad: rotation and rocketsim waits
@@ -34,9 +34,9 @@ Seen: once, 2026-11-11, superlite 1.5.109, in a lead's pre-plan screenshot step 
 
 ## Clones: the source device's sign-ins come along
 
-Seen: 2026-12-02 ([#1495](https://github.com/maxboettinger/superlite/issues/1495)). A checker made its simulator with `xcrun simctl clone` of a project's base device, as the project's own instructions say, and the app in the clone was already paired with the user's real backend.
+Seen: 2026-12-02 ([#1495](https://github.com/maxboettinger/superlite/issues/1495)). A checker made its simulator as a clone of a project's base device, as the project's own instructions say, and the app in the clone was already paired with the user's real backend.
 
-What to do: create a fresh simulator (`xcrun simctl create`); erase a clone before its first boot (`xcrun simctl erase <udid>`). Then check that the app starts signed out and unpaired before you enter or send anything; a check that needs a signed-in app uses only the test data its brief names, else it is NOT REACHABLE (`agents/checker.md`, Simulators).
+What to do: lease the simulator from Simlock, which hands out a fresh device (`agents/checker.md`, Simulators), and never clone one. Then check that the app starts signed out and unpaired before you enter or send anything; a check that needs a signed-in app uses only the test data its brief names, else it is NOT REACHABLE (`agents/checker.md`, Simulators).
 
 ## SwiftUI previews: no command-line renderer
 

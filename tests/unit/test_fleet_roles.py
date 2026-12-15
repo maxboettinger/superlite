@@ -686,10 +686,9 @@ def test_web_warning_text():
 
 def test_udid_warning_and_preface():
     assert fleet_roles.brief_warnings(f"Check on {UDID}.", "checker", False) == [
-        f"note: the brief names simulator {UDID}; informational only, no brief wording turns it off: a checker uses only its own "
-        "sl-check-<ROOT folder name> simulator, never one with another name (agents/checker.md, Simulators), so a brief can ask for "
-        "a device type, launch arguments or a URL, not that device or its state; the checker names the device it used on its "
-        "report's first line (#1363)"]
+        f"note: the brief names simulator {UDID}; informational only, no brief wording turns it off: a checker follows the "
+        "platform-specific device rules (agents/checker.md, Simulators). A brief can specify a device type, launch arguments "
+        "or a URL. The checker names the device it used on its report's first line (#1363)"]
     assert fleet_roles.checker_preface(f"Check on {UDID}.") == (
         f"Your brief names simulator {UDID}: say on your report's first line which device you checked on and, if it is not that one, why (#1363).")
     assert fleet_roles.checker_preface("no device") == ""
