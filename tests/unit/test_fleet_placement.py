@@ -1959,6 +1959,7 @@ def clock(hour, minute=0):
     (ENDS_AT, clock(19, 3), "2026-12-10"),
     (ENDS_AT, clock(23), "2026-12-10"),
     ({"state": "ends", "at": AT}, clock(23), "2026-12-10"),
+    ({"state": "ends", "date": "", "at": AT}, clock(23), "2026-12-10"),
     ({"state": "ended", "date": "2026-12-10", "at": "2026-12-10T23:59:00+01:00"}, clock(12), "2026-12-10"),
     ({"state": "ends", "date": "2026-12-10", "at": "soon"}, clock(12), "2026-12-10"),
     ({"state": "ends", "date": "2026-12-10", "at": "2026-12-10T19:03:00"}, clock(12), "2026-12-10"),

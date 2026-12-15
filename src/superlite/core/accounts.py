@@ -249,7 +249,7 @@ def access_ended(a: dict[str, Any], today: date | None = None, now: datetime | N
     minute = _end_minute(billing)
     if minute is not None:
         day = billing.get("date")
-        return (day if isinstance(day, str) else minute.date().isoformat()) if minute <= (now or _now()) else None
+        return (day if isinstance(day, str) and day else minute.date().isoformat()) if minute <= (now or _now()) else None
     try:
         end = date.fromisoformat(billing.get("date"))
     except (TypeError, ValueError):
