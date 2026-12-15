@@ -218,10 +218,27 @@ def _today() -> date:  # the local date, as claude-profile computes the access e
     return date.today()
 
 
-def access_ended(a: dict[str, Any], today: date | None = None) -> str | None:
+def _now() -> datetime:  # the present with its UTC offset, to compare with a billing `at`
+    return datetime.now().astimezone()
+
+
+def _end_minute(billing: dict[str, Any]) -> datetime | None:  # the billing's `at` as an aware datetime; None without a usable one
+    at = billing.get("at")
+    if not isinstance(at, str):
+        return None
+    try:
+        end = datetime.fromisoformat(at)
+    except ValueError:
+        return None
+    return end if end.tzinfo is not None else None
+
+
+def access_ended(a: dict[str, Any], today: date | None = None, now: datetime | None = None) -> str | None:
     """Date text of an access that ended by claude-profile `billing`, else None (#1864).
 
-    `ended` counts whatever its date (`?` without one); `ends` counts from its dated day on, since access stops at 00:00."""
+    `ended` counts whatever its date (`?` without one). `ends` with `at` (the minute with its UTC offset, from a
+    claude-profile entry with a time) counts from that minute on, so the account stays usable on its last day until
+    then. `ends` without a usable `at` counts from its dated day on, since access then stops at 00:00."""
     billing = a.get("billing")
     if not isinstance(billing, dict):
         return None
@@ -229,6 +246,10 @@ def access_ended(a: dict[str, Any], today: date | None = None) -> str | None:
         return str(billing.get("date") or "?")
     if billing.get("state") != "ends":
         return None
+    minute = _end_minute(billing)
+    if minute is not None:
+        day = billing.get("date")
+        return (day if isinstance(day, str) else minute.date().isoformat()) if minute <= (now or _now()) else None
     try:
         end = date.fromisoformat(billing.get("date"))
     except (TypeError, ValueError):
