@@ -499,14 +499,24 @@ def test_fleet_bullet_names_freeze_for_leases_and_devices():
     lines = (ROOT / "skills" / "subagent-driven-development" / "fleet.md").read_text(encoding="utf-8").splitlines()
     s = next(x for x in lines if x.startswith("- Checker: `--role checker`"))
     assert "follow the simulator rules of its platform" in s and "never create or clone one" not in s
-    assert "release each lease its `Simulators:` line marks `held` (`simlock release <lease id>`) and delete each device it marks `kept` (`~/github/max-core/tools/simctl-watch delete <name>`)" in s
     assert "`run:<id> plan:<absolute PLAN>`" in s and "matching this plan's absolute path" in s
-    assert "`simlock release --run <id>`" in s and "even if no lease ID or report arrived" in s
+    run_release = s.index("`simlock release --run <id>`")
+    skip_released = s.index("skip lease IDs returned in `leaseIds`")
+    lease_release = s.index("`simlock release <lease id>`")
+    assert run_release < skip_released < lease_release
+    assert "Keep that cache through freeze" in s
+    assert "even if no lease ID or report arrived" in s
     assert "keep its entry and report the error" in s
-    assert "skip lease IDs returned in `leaseIds`" in s and "`UNKNOWN_LEASE` means already gone" in s
+    assert "`UNKNOWN_LEASE` means already gone" in s
+    early, freeze = s.split("At freeze,", 1)
+    assert "simctl-watch delete" not in early
+    assert "stop this plan's workers first" in freeze
+    assert "Confirm all this plan's checkers have stopped before cleaning up its unassigned entries or deleting any `kept` device" in freeze
+    assert "Only at freeze, delete this plan's recorded `kept` devices (`~/github/max-core/tools/simctl-watch delete <name>`)" in freeze
+    assert "Use the device names in the ledger if no report arrived" in freeze
 
 
-def test_stopped_checker_cleanup_uses_only_the_ended_turns_run():
+def test_stopped_checker_cleanup_uses_only_the_ended_turns_run_and_held_leases():
     skill_dir = ROOT / "skills" / "subagent-driven-development"
     sdd = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
     before_freeze = sdd.split("## Freeze, rulings, finish", 1)[0]
@@ -514,9 +524,11 @@ def test_stopped_checker_cleanup_uses_only_the_ended_turns_run():
     rule = next(x for x in (skill_dir / "fleet.md").read_text(encoding="utf-8").splitlines()
                 if x.startswith("- Checker: `--role checker`"))
     assert "`Simlock run: slrun-<uuid>`" in rule and "before each iOS or iPadOS checker turn" in rule
-    assert "stopped or missing-report checker" in rule and "confirm its turn ended" in rule
-    assert "only the exact run ID from that turn's brief" in rule and "matching this plan's absolute path" in rule
-    assert "still-active siblings" in rule
+    early = rule.split("At freeze,", 1)[0]
+    assert "stopped or missing-report checker" in early and "confirm its turn ended" in early
+    assert "use only the exact run ID from that turn's brief and the lease IDs its `Simulators:` line marks `held`, if it reported" in early
+    assert "Leave still-active siblings alone" in early
+    assert "Keep each `kept` device and its ledger entry until freeze" in early
 
 
 def test_fleet_checker_brief_requires_an_installed_runtime_for_watch_and_vision():
