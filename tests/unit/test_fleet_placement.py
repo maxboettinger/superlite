@@ -31,7 +31,7 @@ from superlite.fleet import (
     remote_worker as fleet_remote_worker, roles as fleet_roles, state as fleet_state,
 )
 from superlite.gitops import trees
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 
 # --- fleet_account_weekly_761 ---------------------------------------------------------------------------------------
@@ -1941,6 +1941,47 @@ def test_pick_skips_ended_access_and_names_it(today):
 
 def test_future_end_still_picked(today):
     assert ac.pick_account(pair({"state": "ends", "date": "2026-12-11"}), ALLOWED) == "claude3"
+
+
+# An `ends` billing with `at` (claude-profile entries with a time) ends at that minute, not at 00:00 of its day: the
+# account stays usable on its last day until then. Without a usable `at` the dated-day rule holds.
+AT = "2026-12-10T19:03:00+01:00"
+ENDS_AT = {"state": "ends", "date": "2026-12-10", "at": AT}
+
+
+def clock(hour, minute=0):
+    return datetime(2026, 12, 10, hour, minute, tzinfo=timezone(timedelta(hours=1)))
+
+
+@pytest.mark.parametrize("billing,now,want", [
+    (ENDS_AT, clock(12), None),
+    (ENDS_AT, clock(19, 2), None),
+    (ENDS_AT, clock(19, 3), "2026-12-10"),
+    (ENDS_AT, clock(23), "2026-12-10"),
+    ({"state": "ends", "at": AT}, clock(23), "2026-12-10"),
+    ({"state": "ends", "date": "", "at": AT}, clock(23), "2026-12-10"),
+    ({"state": "ended", "date": "2026-12-10", "at": "2026-12-10T23:59:00+01:00"}, clock(12), "2026-12-10"),
+    ({"state": "ends", "date": "2026-12-10", "at": "soon"}, clock(12), "2026-12-10"),
+    ({"state": "ends", "date": "2026-12-10", "at": "2026-12-10T19:03:00"}, clock(12), "2026-12-10"),
+    ({"state": "ends", "date": "2026-12-10", "at": 1903}, clock(12), "2026-12-10"),
+    ({"state": "ends", "date": "2026-12-11", "at": "2026-12-11T19:03:00+01:00"}, clock(12), None),
+])
+def test_access_ended_honours_the_end_minute(billing, now, want):
+    assert ac.access_ended({"billing": billing}, today=D, now=now) == want
+
+
+def test_now_is_aware_and_current():
+    got = ac._now()
+    assert got.tzinfo is not None and abs((datetime.now(timezone.utc) - got).total_seconds()) < 5
+
+
+def test_pick_keeps_an_account_until_its_end_minute(today, monkeypatch):
+    monkeypatch.setattr(ac, "_now", lambda: clock(12))
+    assert ac.pick_account(pair(ENDS_AT), ALLOWED) == "claude3"
+    assert ac.reasons(pair(ENDS_AT), ALLOWED) == []
+    monkeypatch.setattr(ac, "_now", lambda: clock(19, 3))
+    assert ac.pick_account(pair(ENDS_AT), ALLOWED) == "claude1"
+    assert ac.reasons(pair(ENDS_AT), ALLOWED) == ["claude3: billing: access ended 2026-12-10"]
 
 
 def test_billing_reason_before_others(today):
