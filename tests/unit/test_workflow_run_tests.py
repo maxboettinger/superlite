@@ -634,8 +634,8 @@ def test_verify_workflow_checks_the_lock_read_only():
     assert not re.findall(r"^\s+\w[\w-]*: (?:read|write)$", text.replace("contents: read", ""), re.M)
     assert re.search(r"^    branches: \[\"\*\*\"\]$", text, re.M)
     assert re.search(r"^  workflow_dispatch:$", text, re.M)
-    cond = re.search(r"^    if: .+$", ci, re.M).group(0)
-    assert cond in text.splitlines()
+    assert not re.search(r"^    if: .+$", ci, re.M)
+    assert not re.search(r"^    if: .+$", text, re.M)
     assert len(re.findall(r"uses: github/gh-actions-lock@verify/v", text)) == 1
     assert text.count("persist-credentials: false") == text.count("actions/checkout@")
     assert "secrets." not in text
