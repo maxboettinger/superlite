@@ -632,7 +632,7 @@ def test_verify_workflow_checks_the_lock_read_only():
     assert re.search(r"^permissions: \{\}$", text, re.M)
     assert text.count("contents: read") == 1
     assert not re.findall(r"^\s+\w[\w-]*: (?:read|write)$", text.replace("contents: read", ""), re.M)
-    assert re.search(r"^    branches: \[\"\*\*\"\]$", text, re.M)
+    assert re.search(r"^    branches: \[main\]$", text, re.M)
     assert re.search(r"^  workflow_dispatch:$", text, re.M)
     assert not re.search(r"^    if: .+$", ci, re.M)
     assert not re.search(r"^    if: .+$", text, re.M)
