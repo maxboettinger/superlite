@@ -2,7 +2,7 @@ name: verify-lockfile
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

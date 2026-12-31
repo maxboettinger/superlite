@@ -59,13 +59,15 @@ This repository's `.superlite/test-cmd.json` is untracked, so each machine sets 
 | `lint-and-type` | `ruff check`, `ty check`, `tests/test_layering.py`, `scripts/bump-version.sh --audit` |
 | `unit` | the whole suite: `uv run --locked --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n auto` |
 
-- Events: a push to any branch (not tags), `workflow_dispatch`, and a pull request from a fork. A pull request from a branch of this repository is tested by its push, so both jobs skip it.
+- Events: a push to `main`, every pull request and `workflow_dispatch`. A branch without a pull request gets no run.
 - Concurrency: a new push to a branch or pull request cancels its older run. Every `main` run gets its own concurrency group, so none is cancelled or dropped.
 - A version-only commit runs both jobs like any other commit.
 - Fork pull requests run with a read-only token and no secrets; the workflow has no `pull_request_target`.
-- Action pins: `.github/workflows/actions.lock` pins every action of every workflow to a commit, with its owner and repository ids, and the workflows name exact tags (`actions/checkout@v7.0.1`). GitHub checks the lock when a job starts, and `verify-lockfile.yml` runs `github/gh-actions-lock`'s verify action on every push. Renovate bumps a tag and rewrites the lock in the same pull request. After editing a `uses:` line by hand, run `gh actions-lock` (the `gh` extension `github/gh-actions-lock`) and commit the lock with the workflow. Renovate does not move the verify action's prefixed tag (`verify/vX.Y.Z`): bump it by hand from the [`verify/v*` tags](https://github.com/github/gh-actions-lock/tags), then run `gh actions-lock` (#1636).
+- Action pins: `.github/workflows/actions.lock` pins every action of every workflow to a commit, with its owner and repository ids, and the workflows name exact tags (`actions/checkout@v7.0.1`). GitHub checks the lock when a job starts, and `verify-lockfile.yml` runs `github/gh-actions-lock`'s verify action on every pull request and every push to `main`. Renovate bumps a tag and rewrites the lock in the same pull request. After editing a `uses:` line by hand, run `gh actions-lock` (the `gh` extension `github/gh-actions-lock`) and commit the lock with the workflow. Renovate does not move the verify action's prefixed tag (`verify/vX.Y.Z`): bump it by hand from the [`verify/v*` tags](https://github.com/github/gh-actions-lock/tags), then run `gh actions-lock` (#1636).
 
 ### The shim
+
+A branch push starts no `ci.yml` run, so the shim now falls back: it pushes the branch, waits 180 s for a run and then runs the real `maxapp` with `ci_suite: no CI run appeared`.
 
 A machine that uses CI sets the `test` value of `.superlite/test-cmd.json` to `<checkout>/scripts/ci/maxapp remote --timeout 40 'uv run --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4'`, with the absolute path of the main checkout, and `sl run_tests --full` then runs it.
 
